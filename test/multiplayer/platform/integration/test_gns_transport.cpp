@@ -1605,7 +1605,8 @@ TEST(GnsTransportIntegration, DuplicateControlsAreSuppressedAndFloodClosesOnlyTh
                                    TransportLane::CONTROL_RELIABLE);
   };
   host_adapter.profile_changes.clear();
-  ASSERT_TRUE(send({.kind = ControlKind::PROFILE, .profile = duplicate}));
+  ASSERT_TRUE(send({.kind = ControlKind::PROFILE, .profile = duplicate,
+                     .profile_generation = 1}));
   ASSERT_TRUE(send({.kind = ControlKind::SET_READY, .ready = false}));
   ASSERT_TRUE(send({.kind = ControlKind::SET_CHARACTER, .character = PlayerCharacter::JAK}));
   ASSERT_TRUE(send({.kind = ControlKind::SET_READY, .ready = true}));
@@ -1656,6 +1657,11 @@ TEST(GnsTransportIntegration, AdapterCapacityFailureClosesTheSendingConnection) 
     client.pump(now);
   };
   ASSERT_TRUE(pump_until(pump, [&] { return host.snapshot().players.size() == 2; }));
+  ASSERT_TRUE(pump_until(pump, [&] {
+    return std::ranges::any_of(client_adapter.profile_changes, [&](const auto& current) {
+      return current.player_slot == client.snapshot().state.local_player_slot;
+    });
+  }));
   ASSERT_TRUE(client.send_gameplay(0, Audience::everyone(), std::array<uint8_t, 1>{7}));
   ASSERT_TRUE(pump_until(pump, [&] { return host.snapshot().connections.empty(); }));
   EXPECT_TRUE(host_adapter.received.empty());
