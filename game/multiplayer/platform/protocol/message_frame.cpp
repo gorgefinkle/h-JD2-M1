@@ -23,7 +23,7 @@ std::vector<uint8_t> encode_message_frame(const FrameKind kind,
 bool decode_message_frame(const std::span<const uint8_t> bytes, MessageFrame& frame) {
   if (bytes.size() <= kFrameHeaderSize || bytes[0] != kFrameVersion ||
       bytes[1] < static_cast<uint8_t>(FrameKind::CONTROL) ||
-      bytes[1] > static_cast<uint8_t>(FrameKind::BOOTSTRAP) || bytes[2] == kInvalidPlayerSlot) {
+      bytes[1] > static_cast<uint8_t>(FrameKind::LIFECYCLE) || bytes[2] == kInvalidPlayerSlot) {
     return false;
   }
   frame.kind = static_cast<FrameKind>(bytes[1]);

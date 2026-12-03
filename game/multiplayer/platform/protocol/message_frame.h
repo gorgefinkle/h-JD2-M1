@@ -12,6 +12,7 @@ enum class FrameKind : uint8_t {
   CONTROL = 1,
   GAMEPLAY = 2,
   BOOTSTRAP = 3,
+  LIFECYCLE = 4,
 };
 
 struct MessageFrame {

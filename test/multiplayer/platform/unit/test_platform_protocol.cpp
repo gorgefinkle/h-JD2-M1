@@ -4,6 +4,7 @@
 #include "common/util/FileUtil.h"
 
 #include "game/multiplayer/platform/core/message_policy.h"
+#include "game/multiplayer/platform/session/player_lifecycle.h"
 #include "game/multiplayer/platform/core/network_statistics.h"
 #include "game/multiplayer/platform/discovery/invite.h"
 #include "game/multiplayer/platform/profile/profile_store.h"
@@ -174,12 +175,14 @@ TEST(PlatformSession, CommonProtocolRoundTripsAndRejectsMalformedFrames) {
                   .ready = true,
                   .game_extension = {1, 2, 3},
                   .steam_id = 76561197960287930ull,
-                  .lan = true}};
+                  .lan = true},
+      .profile_generation = 17};
   const auto control_bytes = multiplayer::platform::encode_control_message(control, 16);
-  ASSERT_EQ(control_bytes.size(), 42u);
+  ASSERT_EQ(control_bytes.size(), 46u);
   multiplayer::platform::ControlMessage decoded;
   ASSERT_TRUE(multiplayer::platform::decode_control_message(control_bytes, 16, 8, decoded));
   EXPECT_EQ(decoded.profile.player_id, control.profile.player_id);
+  EXPECT_EQ(decoded.profile_generation, 17u);
   multiplayer::platform::ControlMessage malformed;
   for (size_t size = 0; size < control_bytes.size(); ++size)
     EXPECT_FALSE(multiplayer::platform::decode_control_message(std::span(control_bytes).first(size),
@@ -196,15 +199,16 @@ TEST(PlatformSession, CommonProtocolRoundTripsAndRejectsMalformedFrames) {
   EXPECT_FALSE(multiplayer::platform::decode_control_message(trailing, 16, 8, decoded));
 
   const std::array<uint8_t, 3> payload = {4, 5, 6};
-  const auto gameplay = multiplayer::platform::encode_gameplay_envelope(7, UINT32_MAX, payload);
+  const auto gameplay = multiplayer::platform::encode_gameplay_envelope(7, 9, UINT32_MAX, payload);
   multiplayer::platform::GameplayEnvelope gameplay_decoded;
   ASSERT_TRUE(multiplayer::platform::decode_gameplay_envelope(gameplay, gameplay_decoded));
   EXPECT_EQ(gameplay_decoded.message_id, 7);
+  EXPECT_EQ(gameplay_decoded.lifecycle_generation, 9u);
   EXPECT_EQ(gameplay_decoded.sequence, UINT32_MAX);
   EXPECT_EQ(std::vector<uint8_t>(gameplay_decoded.payload.begin(), gameplay_decoded.payload.end()),
             std::vector<uint8_t>(payload.begin(), payload.end()));
-  const auto empty_gameplay = multiplayer::platform::encode_gameplay_envelope(8, 1, {});
-  ASSERT_EQ(empty_gameplay.size(), 5u);
+  const auto empty_gameplay = multiplayer::platform::encode_gameplay_envelope(8, 9, 1, {});
+  ASSERT_EQ(empty_gameplay.size(), 9u);
   ASSERT_TRUE(multiplayer::platform::decode_gameplay_envelope(empty_gameplay, gameplay_decoded));
   EXPECT_TRUE(gameplay_decoded.payload.empty());
 
@@ -217,17 +221,65 @@ TEST(PlatformSession, CommonProtocolRoundTripsAndRejectsMalformedFrames) {
 TEST(PlatformSession, GameplayEnvelopesRejectZeroSequences) {
   using namespace multiplayer::platform;
   const std::array<uint8_t, 1> payload = {0x42};
-  EXPECT_TRUE(encode_gameplay_envelope(7, 0, payload).empty());
-  EXPECT_TRUE(encode_gameplay_envelope(7, 0, {}).empty());
+  EXPECT_TRUE(encode_gameplay_envelope(7, 0, 1, payload).empty());
+  EXPECT_TRUE(encode_gameplay_envelope(7, 1, 0, payload).empty());
+  EXPECT_TRUE(encode_gameplay_envelope(7, 0, 0, {}).empty());
   GameplayEnvelope decoded;
-  const std::array<uint8_t, 6> zero_sequence = {7, 0, 0, 0, 0, 0x42};
+  const std::array<uint8_t, 10> zero_generation = {7, 0, 0, 0, 0, 1, 0, 0, 0, 0x42};
+  const std::array<uint8_t, 10> zero_sequence = {7, 1, 0, 0, 0, 0, 0, 0, 0, 0x42};
+  EXPECT_FALSE(decode_gameplay_envelope(zero_generation, decoded));
   EXPECT_FALSE(decode_gameplay_envelope(zero_sequence, decoded));
-  EXPECT_FALSE(decode_gameplay_envelope(std::span(zero_sequence).first(5), decoded));
+  EXPECT_FALSE(decode_gameplay_envelope(std::span(zero_sequence).first(8), decoded));
   for (const auto sequence : {uint32_t{1}, UINT32_MAX}) {
-    const auto bytes = encode_gameplay_envelope(7, sequence, payload);
+    const auto bytes = encode_gameplay_envelope(7, 123, sequence, payload);
     ASSERT_TRUE(decode_gameplay_envelope(bytes, decoded));
+    EXPECT_EQ(decoded.lifecycle_generation, 123u);
     EXPECT_EQ(decoded.sequence, sequence);
   }
+}
+
+TEST(PlatformSession, LifecycleEnvelopesRoundTripAndRejectInvalidTransitions) {
+  using namespace multiplayer::platform;
+  const PlayerLifecycleEnvelope envelope = {
+      .player_slot = 3, .generation = UINT32_MAX, .active = true,
+      .reason = PlayerDepartureReason::LEFT};
+  const auto bytes = encode_player_lifecycle_envelope(envelope);
+  ASSERT_EQ(bytes.size(), 7u);
+  PlayerLifecycleEnvelope decoded;
+  ASSERT_TRUE(decode_player_lifecycle_envelope(bytes, decoded));
+  EXPECT_EQ(decoded.player_slot, 3u);
+  EXPECT_EQ(decoded.generation, UINT32_MAX);
+  EXPECT_TRUE(decoded.active);
+  EXPECT_EQ(decoded.reason, PlayerDepartureReason::LEFT);
+  for (size_t size = 0; size < bytes.size(); ++size)
+    EXPECT_FALSE(decode_player_lifecycle_envelope(std::span(bytes).first(size), decoded));
+  auto trailing = bytes;
+  trailing.push_back(0);
+  EXPECT_FALSE(decode_player_lifecycle_envelope(trailing, decoded));
+  auto invalid_active = bytes;
+  invalid_active[5] = 2;
+  EXPECT_FALSE(decode_player_lifecycle_envelope(invalid_active, decoded));
+  auto zero_generation = bytes;
+  zero_generation[1] = zero_generation[2] = zero_generation[3] = zero_generation[4] = 0;
+  EXPECT_FALSE(decode_player_lifecycle_envelope(zero_generation, decoded));
+  EXPECT_TRUE(encode_player_lifecycle_envelope({.player_slot = 3}).empty());
+}
+
+TEST(PlatformSession, LifecycleBarrierRejectsOldEventsAndOpensNewOccupantSequence) {
+  using namespace multiplayer::platform;
+  PlayerLifecycleState state{.generation = 41, .active = true};
+  EXPECT_TRUE(player_lifecycle_matches(state, 41));
+  EXPECT_EQ(apply_player_lifecycle_update(state, 41, false), LifecycleUpdateResult::APPLIED);
+  EXPECT_FALSE(player_lifecycle_matches(state, 41));
+  EXPECT_EQ(apply_player_lifecycle_update(state, 42, true), LifecycleUpdateResult::APPLIED);
+  EXPECT_TRUE(player_lifecycle_matches(state, 42));
+  EXPECT_FALSE(player_lifecycle_matches(state, 41));
+  EXPECT_EQ(apply_player_lifecycle_update(state, 41, false), LifecycleUpdateResult::STALE);
+  EXPECT_TRUE(player_lifecycle_matches(state, 42));
+  EXPECT_EQ(apply_player_lifecycle_update(state, 42, true), LifecycleUpdateResult::UNCHANGED);
+  EXPECT_EQ(apply_player_lifecycle_update(state, 1, true), LifecycleUpdateResult::APPLIED);
+  EXPECT_TRUE(player_lifecycle_matches(state, 1));
+  EXPECT_FALSE(player_lifecycle_matches(state, 42));
 }
 
 TEST(PlatformSession, PlayerPingsUseCompactHostMeasurementsAndRejectMalformedLists) {
@@ -273,13 +325,15 @@ TEST(PlatformSession, AdmissionGateCodecsAreTypedAndRejectTruncation) {
   EXPECT_FALSE(multiplayer::platform::decode_client_gate(old_request, decoded_request));
 
   const multiplayer::platform::ServerGate accepted = {
-      .accepted = true, .player_slot = 3, .host_player_slot = 0, .player_capacity = 8};
+      .accepted = true, .player_slot = 3, .host_player_slot = 0, .player_capacity = 8,
+      .lifecycle_generation = 23};
   const auto accepted_bytes = multiplayer::platform::encode_server_gate(accepted);
-  EXPECT_EQ(accepted_bytes.size(), 8u);
+  EXPECT_EQ(accepted_bytes.size(), 12u);
   multiplayer::platform::ServerGate decoded_response;
   ASSERT_TRUE(multiplayer::platform::decode_server_gate(accepted_bytes, decoded_response));
   EXPECT_TRUE(decoded_response.accepted);
   EXPECT_EQ(decoded_response.player_slot, 3);
+  EXPECT_EQ(decoded_response.lifecycle_generation, 23u);
   for (size_t size = 0; size < accepted_bytes.size(); ++size)
     EXPECT_FALSE(multiplayer::platform::decode_server_gate(std::span(accepted_bytes).first(size),
                                                            decoded_response));
