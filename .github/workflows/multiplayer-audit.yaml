@@ -1,0 +1,15 @@
+name: Multiplayer Audit
+on:
+  push:
+    branches:
+      - "audit/**"
+
+permissions:
+  contents: read
+
+jobs:
+  linux-gcc:
+    uses: ./.github/workflows/linux-build-gcc.yaml
+    with:
+      cmakePreset: "Release-linux-gcc"
+      cachePrefix: "multiplayer-audit"
