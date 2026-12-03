@@ -743,6 +743,18 @@ TEST(Jak2GoalBridge, ExchangeCopiesLocalStateAndAcknowledgesOnlyAcceptedEvents) 
   state.outbound_event_count = 1;
   ASSERT_TRUE(multiplayer::jak2::bridge::exchange_state(0x12000, mailbox));
   EXPECT_EQ(state.outbound_event_count, 1);
+
+  auto queued = mailbox.take_outbound_events(
+      multiplayer::jak2::application::kReplicationEventCapacity);
+  ASSERT_EQ(queued.size(), multiplayer::jak2::application::kReplicationEventCapacity);
+  ASSERT_TRUE(mailbox.commit_outbound_events(queued.size()));
+
+  ASSERT_TRUE(multiplayer::jak2::bridge::exchange_state(0x12000, mailbox));
+  EXPECT_EQ(state.outbound_event_count, 0);
+  const auto retried = mailbox.take_outbound_events(1);
+  ASSERT_EQ(retried.size(), 1u);
+  EXPECT_EQ(retried[0].payload[0], 7u);
+  ASSERT_TRUE(mailbox.commit_outbound_events(retried.size()));
 }
 
 TEST(Jak2GoalBridge, ExchangeCapturesReleasedVehicleStateWithoutSeatOccupancy) {
