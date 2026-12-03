@@ -57,6 +57,10 @@ jobs:
       - name: Build Project
         run: cmake --build build --parallel $((`nproc`))
 
+      - name: Compile Jak 2 GOAL Sources
+        timeout-minutes: 30
+        run: ./build/goalc --user-auto --game jak2 --cmd "(mi)"
+
       - name: Run Multiplayer Tests
         timeout-minutes: 10
         run: python3 ./tools/run_multiplayer_tests.py --group all --bin-dir ./build
