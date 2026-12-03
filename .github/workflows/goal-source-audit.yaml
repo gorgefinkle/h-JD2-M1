@@ -48,7 +48,7 @@ jobs:
                   if "<<<<<<<" in line or "=======" in line or ">>>>>>>" in line:
                       failures.append(f"{path}:{line_number}: possible conflict marker")
           if failures:
-              print("\\n".join(failures))
+              print("\n".join(failures))
               sys.exit(1)
           print(f"Checked {len(source_files)} changed GOAL source files.")
           PY
