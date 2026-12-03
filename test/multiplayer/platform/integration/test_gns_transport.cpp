@@ -1802,6 +1802,23 @@ TEST(GnsTransportIntegration, NewProfileAnnouncementRejectsOldGameplayBeforeLife
     pump();
   EXPECT_TRUE(observer_adapter.received.empty());
 
+  // The old occupant's departure barrier may trail the replacement profile
+  // across the two reliable lanes. It must still retire generation 1 without
+  // erasing the already-announced generation-3 profile.
+  const auto departure = encode_player_lifecycle_envelope(
+      {.player_slot = departing_slot,
+       .generation = 2,
+       .active = false,
+       .reason = PlayerDepartureReason::LEFT});
+  ASSERT_FALSE(departure.empty());
+  const auto departure_frame = encode_message_frame(FrameKind::LIFECYCLE, host_slot, departure);
+  ASSERT_TRUE(host.transport().send(observer_connection->network.connection_id, departure_frame,
+                                    TransportLane::GAMEPLAY_RELIABLE));
+  ASSERT_TRUE(pump_until(pump, [&] { return observer_adapter.departures.size() == 1; }));
+  EXPECT_FALSE(std::ranges::any_of(observer_adapter.profile_changes, [&](const auto& profile) {
+    return profile.player_id == replacement_profile.player_id;
+  }));
+
   const auto lifecycle = encode_player_lifecycle_envelope(
       {.player_slot = departing_slot,
        .generation = replacement_generation,
