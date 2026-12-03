@@ -1712,6 +1712,116 @@ TEST(GnsTransportIntegration, DepartureControlRejectsQueuedRealTimeFromRetiredGe
   EXPECT_TRUE(observer_adapter.received.empty());
 }
 
+TEST(GnsTransportIntegration, NewProfileAnnouncementRejectsOldGameplayBeforeLifecycleBarrier) {
+  RecordingAdapter host_adapter;
+  RecordingAdapter client_adapter;
+  RecordingAdapter observer_adapter;
+  SessionController host(host_adapter);
+  SessionController client(client_adapter);
+  SessionController observer(observer_adapter);
+  ASSERT_TRUE(host.host(host_config(available_udp_port(), 3)));
+  ASSERT_TRUE(client.connect(client_config(host.local_port())));
+  ASSERT_TRUE(observer.connect(client_config(host.local_port())));
+  const auto pump = [&] {
+    const auto now = now_ms();
+    host.pump(now);
+    client.pump(now);
+    observer.pump(now);
+  };
+  ASSERT_TRUE(pump_until(pump, [&] {
+    const auto departing_slot = client.snapshot().state.local_player_slot;
+    const auto has_profile = [&](const auto& profiles) {
+      return std::ranges::any_of(profiles, [&](const auto& value) {
+        return value.player_slot == departing_slot;
+      });
+    };
+    return departing_slot != kInvalidPlayerSlot && host.snapshot().players.size() == 3 &&
+           has_profile(observer_adapter.profile_changes) &&
+           has_profile(client_adapter.profile_changes);
+  }));
+  const auto departing_slot = client.snapshot().state.local_player_slot;
+  const auto observer_slot = observer.snapshot().state.local_player_slot;
+  const auto connections = host.snapshot().connections;
+  const auto observer_connection = std::ranges::find_if(
+      connections, [&](const auto& value) { return value.player_slot == observer_slot; });
+  ASSERT_NE(observer_connection, connections.end());
+
+  // A replacement profile arrives over CONTROL_RELIABLE before the new
+  // occupant's lifecycle barrier. Its generation must immediately fence off
+  // late gameplay from the previous occupant.
+  auto replacement_profile = client.local_profile();
+  replacement_profile.player_id = PlayerId::generate();
+  replacement_profile.display_name = "Replacement";
+  constexpr uint32_t replacement_generation = 3;
+  const auto profile_payload =
+      encode_control_message({.kind = ControlKind::PROFILE,
+                              .profile = replacement_profile,
+                              .profile_generation = replacement_generation},
+                             16);
+  ASSERT_FALSE(profile_payload.empty());
+  const auto host_slot = host.snapshot().state.local_player_slot;
+  const auto profile_frame = encode_message_frame(FrameKind::CONTROL, host_slot, profile_payload);
+  ASSERT_TRUE(host.transport().send(observer_connection->network.connection_id, profile_frame,
+                                    TransportLane::CONTROL_RELIABLE));
+
+  // This ordered control marker proves the replacement profile was processed
+  // before the old real-time packet is injected on its separate lane.
+  constexpr std::string_view marker = "replacement-profile-announced";
+  const auto marker_payload =
+      encode_control_message({.kind = ControlKind::CHAT, .chat_text = std::string(marker)}, 16);
+  ASSERT_FALSE(marker_payload.empty());
+  const auto marker_frame = encode_message_frame(FrameKind::CONTROL, host_slot, marker_payload);
+  ASSERT_TRUE(host.transport().send(observer_connection->network.connection_id, marker_frame,
+                                    TransportLane::CONTROL_RELIABLE));
+  ASSERT_TRUE(pump_until(pump, [&] {
+    return !observer.snapshot().chat.empty() &&
+           observer.snapshot().chat.back().text == marker;
+  }));
+  EXPECT_FALSE(std::ranges::any_of(observer_adapter.profile_changes, [&](const auto& profile) {
+    return profile.player_id == replacement_profile.player_id;
+  }));
+
+  const std::array<uint8_t, 1> stale_payload = {0x73};
+  const auto stale_event = encode_gameplay_envelope(0, 1, 1, stale_payload);
+  const auto stale_frame = encode_message_frame(FrameKind::GAMEPLAY, departing_slot, stale_event);
+  ASSERT_FALSE(stale_event.empty());
+  ASSERT_TRUE(host.transport().send(observer_connection->network.connection_id, stale_frame,
+                                    TransportLane::REALTIME_NORMAL));
+  for (size_t update = 0; update < 20; ++update)
+    pump();
+  EXPECT_TRUE(observer_adapter.received.empty());
+
+  const auto lifecycle = encode_player_lifecycle_envelope(
+      {.player_slot = departing_slot,
+       .generation = replacement_generation,
+       .active = true,
+       .reason = PlayerDepartureReason::LEFT});
+  ASSERT_FALSE(lifecycle.empty());
+  const auto lifecycle_frame = encode_message_frame(FrameKind::LIFECYCLE, host_slot, lifecycle);
+  ASSERT_TRUE(host.transport().send(observer_connection->network.connection_id, lifecycle_frame,
+                                    TransportLane::GAMEPLAY_RELIABLE));
+  ASSERT_TRUE(pump_until(pump, [&] {
+    return std::ranges::any_of(observer_adapter.profile_changes, [&](const auto& profile) {
+      return profile.player_id == replacement_profile.player_id;
+    });
+  }));
+  EXPECT_EQ(observer_adapter.departures, (std::vector<PlayerSlot>{departing_slot}));
+
+  const std::array<uint8_t, 1> replacement_payload = {0x74};
+  const auto replacement_event =
+      encode_gameplay_envelope(0, replacement_generation, 1, replacement_payload);
+  const auto replacement_frame =
+      encode_message_frame(FrameKind::GAMEPLAY, departing_slot, replacement_event);
+  ASSERT_FALSE(replacement_event.empty());
+  ASSERT_TRUE(host.transport().send(observer_connection->network.connection_id, replacement_frame,
+                                    TransportLane::REALTIME_NORMAL));
+  ASSERT_TRUE(pump_until(pump, [&] { return observer_adapter.received.size() == 1; }));
+  EXPECT_EQ(observer_adapter.received.front().origin, departing_slot);
+  EXPECT_EQ(observer_adapter.received.front().sequence, 1u);
+  EXPECT_EQ(observer_adapter.received.front().payload,
+            std::vector<uint8_t>(replacement_payload.begin(), replacement_payload.end()));
+}
+
 TEST(GnsTransportIntegration, AdapterCapacityFailureClosesTheSendingConnection) {
   RecordingAdapter host_adapter;
   RecordingAdapter client_adapter;
