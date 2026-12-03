@@ -85,6 +85,7 @@ struct ControlMessage {
   ControlKind kind = ControlKind::PROFILE;
   PlayerProfile profile;
   uint32_t profile_generation = 0;
+  uint32_t lifecycle_generation = 0;
   std::vector<PlayerProfile> roster;
   std::vector<uint32_t> roster_generations;
   std::vector<uint16_t> player_pings;
