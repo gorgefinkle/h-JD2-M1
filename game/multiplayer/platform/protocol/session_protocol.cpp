@@ -204,10 +204,11 @@ std::vector<uint8_t> encode_control_message(const ControlMessage& message,
       }
       break;
     case ControlKind::DEPARTURE:
-      if (message.player_slot == kInvalidPlayerSlot ||
+      if (message.player_slot == kInvalidPlayerSlot || message.lifecycle_generation == 0 ||
           message.reason > static_cast<uint8_t>(PlayerDepartureReason::KICKED))
         return {};
       out.push_back(message.player_slot);
+      write_u32(out, message.lifecycle_generation);
       out.push_back(message.reason);
       break;
     case ControlKind::PLAYER_PINGS:
@@ -299,8 +300,10 @@ bool decode_control_message(const std::span<const uint8_t> bytes,
       break;
     }
     case ControlKind::DEPARTURE:
-      if (!read_u8(bytes, cursor, message.player_slot) || !read_u8(bytes, cursor, message.reason) ||
-          message.player_slot >= maximum_players ||
+      if (!read_u8(bytes, cursor, message.player_slot) ||
+          !read_u32(bytes, cursor, message.lifecycle_generation) ||
+          !read_u8(bytes, cursor, message.reason) || message.player_slot >= maximum_players ||
+          message.lifecycle_generation == 0 ||
           message.reason > static_cast<uint8_t>(PlayerDepartureReason::KICKED))
         return false;
       break;
