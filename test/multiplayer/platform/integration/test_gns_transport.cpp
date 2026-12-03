@@ -1678,7 +1678,7 @@ TEST(GnsTransportIntegration, DepartureControlRejectsQueuedRealTimeFromRetiredGe
   ASSERT_NE(observer_connection, host_connections.end());
 
   const auto departure = encode_control_message(
-      {.kind = ControlKind::DEPARTURE, .lifecycle_generation = 1,
+      {.kind = ControlKind::DEPARTURE, .lifecycle_generation = 2,
        .player_slot = departing_slot,
        .reason = static_cast<uint8_t>(PlayerDepartureReason::LEFT)}, 16);
   ASSERT_FALSE(departure.empty());
@@ -1688,6 +1688,19 @@ TEST(GnsTransportIntegration, DepartureControlRejectsQueuedRealTimeFromRetiredGe
                                     TransportLane::CONTROL_RELIABLE));
   ASSERT_TRUE(pump_until(pump, [&] { return observer_adapter.departures.size() == 1; }));
   EXPECT_EQ(observer_adapter.departures.front(), departing_slot);
+
+  // Simulate an older ACTIVE lifecycle barrier arriving after the control-lane
+  // departure. It must not reactivate the retired occupant.
+  const auto stale_lifecycle = encode_player_lifecycle_envelope(
+      {.player_slot = departing_slot, .generation = 1, .active = true});
+  ASSERT_FALSE(stale_lifecycle.empty());
+  const auto stale_lifecycle_frame =
+      encode_message_frame(FrameKind::LIFECYCLE, 0, stale_lifecycle);
+  ASSERT_TRUE(host.transport().send(observer_connection->network.connection_id,
+                                    stale_lifecycle_frame, TransportLane::GAMEPLAY_RELIABLE));
+  for (size_t update = 0; update < 20; ++update)
+    pump();
+  EXPECT_EQ(observer_adapter.departures.size(), 1u);
 
   const std::array<uint8_t, 1> stale_payload = {0x77};
   const auto stale_event = encode_gameplay_envelope(0, 1, 1, stale_payload);
