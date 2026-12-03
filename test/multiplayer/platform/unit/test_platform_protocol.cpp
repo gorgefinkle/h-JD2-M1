@@ -359,20 +359,27 @@ TEST(PlatformSession, DepartureReasonsRoundTripAndRejectUnknownValues) {
   for (const auto reason : {PlayerDepartureReason::LEFT, PlayerDepartureReason::TIMED_OUT,
                             PlayerDepartureReason::KICKED}) {
     const auto bytes = encode_control_message(
-        {.kind = ControlKind::DEPARTURE, .player_slot = 1, .reason = static_cast<uint8_t>(reason)},
+        {.kind = ControlKind::DEPARTURE, .player_slot = 1, .lifecycle_generation = 42,
+         .reason = static_cast<uint8_t>(reason)},
         16);
-    ASSERT_EQ(bytes.size(), 3u);
+    ASSERT_EQ(bytes.size(), 7u);
     ControlMessage decoded;
     ASSERT_TRUE(decode_control_message(bytes, 16, 8, decoded));
     EXPECT_EQ(decoded.player_slot, 1u);
+    EXPECT_EQ(decoded.lifecycle_generation, 42u);
     EXPECT_EQ(decoded.reason, static_cast<uint8_t>(reason));
     auto invalid = bytes;
     invalid.back() = 3;
     EXPECT_FALSE(decode_control_message(invalid, 16, 8, decoded));
   }
-  EXPECT_TRUE(
-      encode_control_message({.kind = ControlKind::DEPARTURE, .player_slot = 1, .reason = 3}, 16)
-          .empty());
+  EXPECT_TRUE(encode_control_message(
+                  {.kind = ControlKind::DEPARTURE, .player_slot = 1, .lifecycle_generation = 42,
+                   .reason = 3},
+                  16)
+                  .empty());
+  EXPECT_TRUE(encode_control_message(
+                  {.kind = ControlKind::DEPARTURE, .player_slot = 1, .reason = 0}, 16)
+                  .empty());
 }
 
 TEST(PlatformSession, EveryCommonControlMessageHasExplicitHostClientAuthority) {
