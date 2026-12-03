@@ -44,7 +44,7 @@
     (return #f))
   (let* ((old-capacity *mp-event-queue-capacity*)
          (new-capacity (min (* old-capacity 2) MP_EVENT_QUEUE_MAX_CAPACITY))
-         (new-queue (new 'static 'inline-array mp-event new-capacity))
+         (new-queue (new 'global 'inline-array mp-event new-capacity))
          (copy-index 0))
     (while (< copy-index *mp-event-queue-count*)
       (let* ((source-index (logand (+ *mp-event-queue-read-ptr* copy-index) (- old-capacity 1)))
