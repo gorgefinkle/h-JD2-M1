@@ -59,7 +59,7 @@ jobs:
 
       - name: Compile Multiplayer GOAL Event Queue
         timeout-minutes: 10
-        run: ./build/goalc/goalc --user-auto --game jak2 --cmd '(begin (make "mp-event-queue.o") (make "mp-event-enqueuers.o") (make "mp-events.o") (make "mp-network.o") (make "mp-session.o"))'
+        run: ./build/goalc/goalc --user-auto --game jak2 --cmd '(begin (make "out/jak2/obj/mp-event-queue.o") (make "out/jak2/obj/mp-event-enqueuers.o") (make "out/jak2/obj/mp-events.o") (make "out/jak2/obj/mp-network.o") (make "out/jak2/obj/mp-session.o"))'
 
       - name: Run Multiplayer Tests
         timeout-minutes: 10
