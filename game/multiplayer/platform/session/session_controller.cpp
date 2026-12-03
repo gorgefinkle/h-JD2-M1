@@ -471,6 +471,7 @@ void SessionController::host_departure(const ConnectionId connection,
   send_lifecycle(id, Audience::everyone(), departure);
   send_control({.kind = ControlKind::DEPARTURE,
                 .player_slot = id,
+                .lifecycle_generation = lifecycle_states_[id].generation,
                 .reason = static_cast<uint8_t>(departure)},
                Audience::everyone());
   adapter_.player_departed(id, departure);
@@ -719,10 +720,35 @@ void SessionController::handle_client_control(const ConnectionId connection,
       transport_.close_connection(connection, kInvalidProtocolReason, "invalid player departure");
       return;
     }
-    profiles_[message.player_slot] = {};
-    profile_generations_[message.player_slot] = 0;
-    if (message.player_slot < snapshot_.player_pings.size())
-      snapshot_.player_pings[message.player_slot] = kUnknownPlayerPing;
+    const auto slot = message.player_slot;
+    const auto announced_generation = announced_lifecycle_generations_[slot];
+    if (announced_generation != 0 && message.lifecycle_generation != announced_generation &&
+        !sequence_is_newer(message.lifecycle_generation, announced_generation))
+      return;
+    auto& lifecycle = lifecycle_states_[slot];
+    const auto previous_lifecycle = lifecycle;
+    const auto lifecycle_result =
+        apply_player_lifecycle_update(lifecycle, message.lifecycle_generation, false);
+    if (lifecycle_result == LifecycleUpdateResult::INVALID) {
+      transport_.close_connection(connection, kInvalidProtocolReason,
+                                  "invalid departure lifecycle generation");
+      return;
+    }
+    if (lifecycle_result == LifecycleUpdateResult::STALE)
+      return;
+    if (announced_generation == 0 ||
+        sequence_is_newer(message.lifecycle_generation, announced_generation))
+      announced_lifecycle_generations_[slot] = message.lifecycle_generation;
+    if (lifecycle_result == LifecycleUpdateResult::APPLIED && previous_lifecycle.active)
+      adapter_.player_departed(slot, static_cast<PlayerDepartureReason>(message.reason));
+    const auto profile_generation = profile_generations_[slot];
+    if (profile_generation == 0 || profile_generation == message.lifecycle_generation ||
+        !sequence_is_newer(profile_generation, message.lifecycle_generation)) {
+      profiles_[slot] = {};
+      profile_generations_[slot] = 0;
+    }
+    if (slot < snapshot_.player_pings.size())
+      snapshot_.player_pings[slot] = kUnknownPlayerPing;
     clear_countdown();
   } else if (message.kind == ControlKind::START_COUNTDOWN) {
     snapshot_.countdown_active = true;
@@ -764,6 +790,10 @@ void SessionController::handle_lifecycle(const ConnectionId connection,
       apply_player_lifecycle_update(state, envelope.generation, envelope.active);
   if (result == LifecycleUpdateResult::STALE || result == LifecycleUpdateResult::UNCHANGED)
     return;
+  if (announced_lifecycle_generations_[envelope.player_slot] == 0 ||
+      sequence_is_newer(envelope.generation,
+                        announced_lifecycle_generations_[envelope.player_slot]))
+    announced_lifecycle_generations_[envelope.player_slot] = envelope.generation;
   if (result == LifecycleUpdateResult::INVALID) {
     transport_.close_connection(connection, kInvalidProtocolReason, "invalid lifecycle generation");
     return;
