@@ -86,8 +86,11 @@ TEST(PlatformCore, BoundedMailboxReservationsProtectRollbackFromConcurrentProduc
   EXPECT_EQ(mailbox.size(), 2u);
   EXPECT_EQ(mailbox.remaining(), 0u);
 
-  // A concurrent producer cannot occupy slots that may be needed for rollback.
-  EXPECT_FALSE(mailbox.push_back(std::array{6, 7}));
+  // A producer running on another thread cannot occupy slots reserved for rollback.
+  bool producer_accepted = true;
+  std::thread producer([&] { producer_accepted = mailbox.push_back(std::array{6, 7}); });
+  producer.join();
+  EXPECT_FALSE(producer_accepted);
   ASSERT_TRUE(mailbox.commit_reserved(2));
   ASSERT_TRUE(mailbox.push_back(std::array{6}));
   ASSERT_TRUE(mailbox.restore_front_reserved(std::array{3}));
