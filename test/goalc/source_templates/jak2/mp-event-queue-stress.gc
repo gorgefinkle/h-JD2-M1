@@ -1,5 +1,11 @@
 ;; Exercise the production Jak 2 multiplayer event queue in a headless kernel runtime.
 ;; The minimal event type layout is loaded from the production multiplayer headers.
+;; Load the production math type headers required by mp-event-h.gc. These are
+;; normally available through the full Jak 2 build, but this headless test is
+;; intentionally standalone and must establish those type definitions itself.
+(ml "goal_src/jak2/engine/math/vector-h.gc")
+(ml "goal_src/jak2/engine/math/matrix-h.gc")
+(ml "goal_src/jak2/engine/math/quaternion-h.gc")
 (ml "goal_src/jak2/multiplayer/event/mp-event-h.gc")
 
 ;; Isolate queue gating from the wider game session; the queue implementation itself is production code.
