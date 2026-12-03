@@ -61,6 +61,10 @@ jobs:
         timeout-minutes: 10
         run: ./build/goalc/goalc --user-auto --game jak2 --cmd '(begin (make "out/jak2/obj/mp-event-queue.o") (make "out/jak2/obj/mp-event-enqueuers.o") (make "out/jak2/obj/mp-events.o") (make "out/jak2/obj/mp-network.o") (make "out/jak2/obj/mp-session.o"))'
 
+      - name: Run Jak 2 GOAL Queue Runtime Stress Test
+        timeout-minutes: 10
+        run: ./build/goalc-test --gtest_color=yes --gtest_filter=Jak2KernelTest.MultiplayerEventQueueGrowsAndPreservesFifoThrough4096
+
       - name: Run Multiplayer Tests
         timeout-minutes: 10
         run: python3 ./tools/run_multiplayer_tests.py --group all --bin-dir ./build
