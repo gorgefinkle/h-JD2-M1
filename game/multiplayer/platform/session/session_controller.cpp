@@ -463,6 +463,9 @@ void SessionController::host_departure(const ConnectionId connection,
     return;
   profiles_[id] = {};
   profile_generations_[id] = 0;
+  // Retire the old occupant at a new generation so any queued ACTIVE barrier
+  // for the previous occupant is stale, even across the reliable-lane boundary.
+  advance_nonzero_sequence(lifecycle_states_[id].generation);
   lifecycle_states_[id].active = false;
   announced_lifecycle_generations_[id] = lifecycle_states_[id].generation;
   registry_.release_connection(connection);
