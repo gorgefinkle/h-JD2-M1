@@ -736,6 +736,7 @@ TEST(Jak2GoalBridge, ExchangeCopiesLocalStateAndAcknowledgesOnlyAcceptedEvents) 
   const auto events = mailbox.take_outbound_events(1);
   ASSERT_EQ(events.size(), 1u);
   EXPECT_EQ(events[0].payload[0], 7u);
+  ASSERT_TRUE(mailbox.commit_outbound_events(events.size()));
   std::vector<multiplayer::jak2::core::GameEvent> full(
       multiplayer::jak2::application::kReplicationEventCapacity);
   ASSERT_TRUE(mailbox.push_outbound_events(full));
