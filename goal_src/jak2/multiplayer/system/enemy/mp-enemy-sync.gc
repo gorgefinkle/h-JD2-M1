@@ -214,8 +214,26 @@
   (when (and e-proc (nonzero? e-proc) (or (mp-enemy-authoritative? e-proc) (enemy-killed-by-local-player? e-proc)))
     (let ((enemy-aid (mp-get-enemy-aid e-proc)))
       (when (and (nonzero? enemy-aid) (not (mp-battle-enemy-id? enemy-aid)))
-        (mp-mark-aid-dead-perm! enemy-aid)
-        (mp-event-enqueue-enemy-death! enemy-aid))))
+        ;; Ensure a durable record exists even if this death hook is one-shot.
+        (let ((rec (mp-enemy-track-authority! e-proc enemy-aid)))
+          (if (mp-event-enqueue-enemy-death! enemy-aid)
+            (begin
+              (mp-mark-aid-dead-perm! enemy-aid)
+              (when (nonnull? rec)
+                (set! (-> rec pending-death?) (the uint8 0))))
+            (when (nonnull? rec)
+              (set! (-> rec pending-death?) (the uint8 1)))))))
+  (none))
+
+(defun mp-enemy-retry-pending-deaths! ()
+  (when (nonnull? *mp-enemy-auth*)
+    (dotimes (index MP_MAX_ENEMY_AUTH_RECORDS)
+      (let* ((rec (-> *mp-enemy-auth* index))
+             (aid (the uint (-> rec aid))))
+        (when (and (nonzero? aid) (nonzero? (-> rec pending-death?)))
+          (when (mp-event-enqueue-enemy-death! aid)
+            (mp-mark-aid-dead-perm! aid)
+            (set! (-> rec pending-death?) (the uint8 0))))))
   (none))
 
 (defun mp-enemy-remote-slot-valid? ((slot mp-enemy-state))
@@ -438,6 +456,7 @@
   #t)
 
 (defun mp-sync-enemies-update ()
+  (mp-enemy-retry-pending-deaths!)
   (mp-enemy-reclaim-auth-records!)
   (set! (-> *mp-enemy-buffer* local-count) (the-as uint 0))
   (iterate-process-tree *active-pool* mp-sync-enemies-update-callback *kernel-context*)
