@@ -27,7 +27,7 @@ constexpr uint8_t kRejectionsPerWindow = 5;
 constexpr int kInvalidProtocolReason = 4;
 constexpr uint64_t kControlBudgetRefillMs = 100;
 constexpr uint64_t kPlayerPingPublishMs = 1000;
-constexpr int kGameplaySendFailureReason = 2005;
+constexpr int kReliableSendFailureReason = 2005;
 constexpr int kSessionCloseReasonBase = 1000;
 constexpr int kSessionCloseReasonMaximum = kSessionCloseReasonBase + 255;
 
@@ -1109,8 +1109,8 @@ FrameSendResult SessionController::send_frame(const FrameKind kind,
         return transport_.send(connection, bytes, selected_lane);
       },
       [this](const auto connection) {
-        transport_.close_connection(connection, kGameplaySendFailureReason,
-                                    "reliable gameplay submission failed");
+        transport_.close_connection(connection, kReliableSendFailureReason,
+                                    "reliable frame submission failed");
       });
 }
 
