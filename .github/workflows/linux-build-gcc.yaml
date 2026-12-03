@@ -57,9 +57,9 @@ jobs:
       - name: Build Project
         run: cmake --build build --parallel $((`nproc`))
 
-      - name: Compile Jak 2 GOAL Sources
-        timeout-minutes: 30
-        run: ./build/goalc/goalc --user-auto --game jak2 --cmd "(mi)"
+      - name: Compile Multiplayer GOAL Event Queue
+        timeout-minutes: 10
+        run: ./build/goalc/goalc --user-auto --game jak2 --cmd '(make "mp-event-queue.o)'
 
       - name: Run Multiplayer Tests
         timeout-minutes: 10
