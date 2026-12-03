@@ -27,14 +27,14 @@ jobs:
         run: |
           sudo apt update
           sudo apt install build-essential cmake \
-            clang gcc-10 g++-10 lcov make nasm libxrandr-dev \
+            clang gcc-12 g++-12 lcov make nasm libxrandr-dev \
             libxinerama-dev libxcursor-dev libpulse-dev \
             libxi-dev zip ninja-build libgl1-mesa-dev libssl-dev
 
-            sudo update-alternatives --install /usr/bin/gcc gcc /usr/bin/gcc-10 100
-            sudo update-alternatives --set gcc /usr/bin/gcc-10
-            sudo update-alternatives --install /usr/bin/g++ g++ /usr/bin/g++-10 100
-            sudo update-alternatives --set g++ /usr/bin/g++-10
+            sudo update-alternatives --install /usr/bin/gcc gcc /usr/bin/gcc-12 100
+            sudo update-alternatives --set gcc /usr/bin/gcc-12
+            sudo update-alternatives --install /usr/bin/g++ g++ /usr/bin/g++-12 100
+            sudo update-alternatives --set g++ /usr/bin/g++-12
 
       - name: Setup sccache
         uses: hendrikmuhs/ccache-action@v1.2.23
