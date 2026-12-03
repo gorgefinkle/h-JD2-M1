@@ -1,4 +1,5 @@
 name: Multiplayer Audit
+
 on:
   push:
     branches:
@@ -6,6 +7,7 @@ on:
     paths:
       - "common/**"
       - "game/**"
+      - "goal_src/**"
       - "test/**"
       - "third-party/**"
       - "cmake/**"
@@ -13,6 +15,7 @@ on:
       - "CMakePresets.json"
       - "tools/run_multiplayer_tests.py"
       - ".github/workflows/linux-build-gcc.yaml"
+      - ".github/workflows/multiplayer-audit.yaml"
 
 permissions:
   contents: read
