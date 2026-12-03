@@ -1766,7 +1766,7 @@ TEST(GnsTransportIntegration, ZeroSequenceGameplayClosesTheSenderBeforeAdapterDi
                host.snapshot().players.size() == 2;
       }));
   const std::array<uint8_t, 1> payload = {0x42};
-  auto envelope = encode_gameplay_envelope(0, 1, payload);
+  auto envelope = encode_gameplay_envelope(0, 1, 1, payload);
   std::fill(envelope.begin() + 1, envelope.begin() + 5, 0);
   const auto frame = encode_message_frame(FrameKind::GAMEPLAY,
                                           client.snapshot().state.local_player_slot, envelope);
@@ -1827,7 +1827,7 @@ TEST(GnsTransportIntegration, SpoofedClientOriginClosesOnlyThatPlayer) {
         client.pump(now);
       },
       [&] { return host.snapshot().players.size() == 2; }));
-  const auto gameplay = encode_gameplay_envelope(0, 1, std::array<uint8_t, 1>{0x44});
+  const auto gameplay = encode_gameplay_envelope(0, 1, 1, std::array<uint8_t, 1>{0x44});
   const auto spoofed = encode_message_frame(FrameKind::GAMEPLAY, 0, gameplay);
   ASSERT_TRUE(client.transport().send(client.transport().host_connection_id(), spoofed,
                                       Delivery::UNRELIABLE_REALTIME));
@@ -2210,7 +2210,8 @@ TEST(GnsTransportIntegration, DuplicateUuidsAndIdentityChangesCloseOnlyTheOffend
   auto forged = client.local_profile();
   forged.player_id = PlayerId::generate();
   const auto payload =
-      encode_control_message({.kind = ControlKind::PROFILE, .profile = forged}, 16);
+      encode_control_message({.kind = ControlKind::PROFILE, .profile = forged,
+                              .profile_generation = 1}, 16);
   const auto frame = encode_message_frame(FrameKind::CONTROL, forged.player_slot, payload);
   ASSERT_TRUE(client.transport().send(client.transport().host_connection_id(), frame,
                                       TransportLane::CONTROL_RELIABLE));
@@ -2273,13 +2274,14 @@ TEST(GnsTransportIntegration, UnadmittedTrafficCannotDisruptAnActiveSession) {
   host.enter_game();
   client.enter_game();
   const auto gameplay = encode_message_frame(
-      FrameKind::GAMEPLAY, 2, encode_gameplay_envelope(0, 1, std::array<uint8_t, 1>{0xff}));
+      FrameKind::GAMEPLAY, 2, encode_gameplay_envelope(0, 1, 1, std::array<uint8_t, 1>{0xff}));
   const std::vector<std::vector<uint8_t>> unexpected_messages = {
       {0xff},
       {'J', 'M', 'P', 'G', 1, 0xff, 0xff},
       gameplay,
       encode_server_gate(
-          {.accepted = true, .player_slot = 1, .host_player_slot = 0, .player_capacity = 3})};
+          {.accepted = true, .player_slot = 1, .host_player_slot = 0, .player_capacity = 3,
+           .lifecycle_generation = 1})};
   for (size_t index = 0; index < unexpected_messages.size(); ++index) {
     SCOPED_TRACE(index);
     SessionPlatform stranger;
