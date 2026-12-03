@@ -1678,8 +1678,8 @@ TEST(GnsTransportIntegration, DepartureControlRejectsQueuedRealTimeFromRetiredGe
   ASSERT_NE(observer_connection, host_connections.end());
 
   const auto departure = encode_control_message(
-      {.kind = ControlKind::DEPARTURE, .player_slot = departing_slot,
-       .lifecycle_generation = 1,
+      {.kind = ControlKind::DEPARTURE, .lifecycle_generation = 1,
+       .player_slot = departing_slot,
        .reason = static_cast<uint8_t>(PlayerDepartureReason::LEFT)}, 16);
   ASSERT_FALSE(departure.empty());
   const auto departure_frame =
@@ -2227,6 +2227,10 @@ TEST(GnsTransportIntegration, PlayerIdentitySurvivesSlotReuseAndNewSessions) {
   ASSERT_TRUE(client.connect(joining));
   ASSERT_TRUE(pump_until(pump, [&] { return client.snapshot().players.size() == 3; }));
   EXPECT_NE(client.snapshot().state.local_player_slot, first_slot);
+  ASSERT_TRUE(pump_until(pump, [&] {
+    const auto& players = other.snapshot().players;
+    return std::ranges::find(players, id, &PlayerProfile::player_id) != players.end();
+  }));
   const auto players = other.snapshot().players;
   const auto found = std::ranges::find(players, id, &PlayerProfile::player_id);
   ASSERT_NE(found, players.end());
