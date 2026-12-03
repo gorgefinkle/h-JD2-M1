@@ -57,9 +57,9 @@ jobs:
       - name: Build Project
         run: cmake --build build --parallel $((`nproc`))
 
-      - name: Compile Multiplayer GOAL Event Queue
+      - name: Compile Multiplayer GOAL Queue and Event Producers
         timeout-minutes: 10
-        run: ./build/goalc/goalc --user-auto --game jak2 --cmd '(begin (make "out/jak2/obj/mp-event-queue.o") (make "out/jak2/obj/mp-event-enqueuers.o") (make "out/jak2/obj/mp-events.o") (make "out/jak2/obj/mp-network.o") (make "out/jak2/obj/mp-session.o"))'
+        run: ./build/goalc/goalc --user-auto --game jak2 --cmd '(begin (make "out/jak2/obj/mp-event-queue.o") (make "out/jak2/obj/mp-event-enqueuers.o") (make "out/jak2/obj/mp-events.o") (make "out/jak2/obj/mp-network.o") (make "out/jak2/obj/mp-session.o") (make "out/jak2/obj/mp-enemy-sync.o") (make "out/jak2/obj/mp-event-hooks.o"))'
 
       - name: Run Jak 2 GOAL Queue Runtime Stress Test
         timeout-minutes: 10
