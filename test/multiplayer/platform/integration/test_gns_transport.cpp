@@ -154,10 +154,20 @@ constexpr GameMessagePolicy kTestPolicy = {
     .maximum_payload_bytes = 64 * 1024,
 };
 
+constexpr GameMessagePolicy kReliableTestPolicy = {
+    .id = 1,
+    .name = "STATE_RELIABLE",
+    .direction = MessageDirection::BIDIRECTIONAL,
+    .delivery = Delivery::RELIABLE_ORDERED,
+    .cadence = CadenceMode::ON_DEMAND,
+    .maximum_payload_bytes = 64 * 1024,
+};
+
 class RecordingHandler final : public PacketHandler {
  public:
-  explicit RecordingHandler(std::function<ValidatedPayload(const GameplayMessage&)> record)
-      : PacketHandler(kTestPolicy), record_(std::move(record)) {}
+  RecordingHandler(GameMessagePolicy policy,
+                   std::function<ValidatedPayload(const GameplayMessage&)> record)
+      : PacketHandler(policy), record_(std::move(record)) {}
   ValidatedPayload receive(const GameplayMessage& message, GameSessionEndpoint&) override {
     return record_(message);
   }
@@ -170,7 +180,8 @@ class RecordingHandler final : public PacketHandler {
 std::vector<std::unique_ptr<PacketHandler>> recording_handlers(
     std::function<ValidatedPayload(const GameplayMessage&)> record) {
   std::vector<std::unique_ptr<PacketHandler>> handlers;
-  handlers.push_back(std::make_unique<RecordingHandler>(std::move(record)));
+  handlers.push_back(std::make_unique<RecordingHandler>(kTestPolicy, record));
+  handlers.push_back(std::make_unique<RecordingHandler>(kReliableTestPolicy, std::move(record)));
   return handlers;
 }
 
@@ -1703,10 +1714,10 @@ TEST(GnsTransportIntegration, DepartureControlRejectsQueuedRealTimeFromRetiredGe
   EXPECT_EQ(observer_adapter.departures.size(), 1u);
 
   const std::array<uint8_t, 1> stale_payload = {0x77};
-  const auto stale_event = encode_gameplay_envelope(0, 1, 1, stale_payload);
+  const auto stale_event = encode_gameplay_envelope(1, 1, 1, stale_payload);
   const auto stale_frame = encode_message_frame(FrameKind::GAMEPLAY, departing_slot, stale_event);
   ASSERT_TRUE(host.transport().send(observer_connection->network.connection_id, stale_frame,
-                                    TransportLane::REALTIME_NORMAL));
+                                    TransportLane::GAMEPLAY_RELIABLE));
   for (size_t update = 0; update < 20; ++update)
     pump();
   EXPECT_TRUE(observer_adapter.received.empty());
@@ -1765,7 +1776,7 @@ TEST(GnsTransportIntegration, NewProfileAnnouncementRejectsOldGameplayBeforeLife
                                     TransportLane::CONTROL_RELIABLE));
 
   // This ordered control marker proves the replacement profile was processed
-  // before the old real-time packet is injected on its separate lane.
+  // before the old reliable event packet is injected on its separate lane.
   constexpr std::string_view marker = "replacement-profile-announced";
   const auto marker_payload =
       encode_control_message({.kind = ControlKind::CHAT, .chat_text = std::string(marker)}, 16);
@@ -1809,12 +1820,12 @@ TEST(GnsTransportIntegration, NewProfileAnnouncementRejectsOldGameplayBeforeLife
 
   const std::array<uint8_t, 1> replacement_payload = {0x74};
   const auto replacement_event =
-      encode_gameplay_envelope(0, replacement_generation, 1, replacement_payload);
+      encode_gameplay_envelope(1, replacement_generation, 1, replacement_payload);
   const auto replacement_frame =
       encode_message_frame(FrameKind::GAMEPLAY, departing_slot, replacement_event);
   ASSERT_FALSE(replacement_event.empty());
   ASSERT_TRUE(host.transport().send(observer_connection->network.connection_id, replacement_frame,
-                                    TransportLane::REALTIME_NORMAL));
+                                    TransportLane::GAMEPLAY_RELIABLE));
   ASSERT_TRUE(pump_until(pump, [&] { return observer_adapter.received.size() == 1; }));
   EXPECT_EQ(observer_adapter.received.front().origin, departing_slot);
   EXPECT_EQ(observer_adapter.received.front().sequence, 1u);
