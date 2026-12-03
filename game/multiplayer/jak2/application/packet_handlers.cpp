@@ -431,8 +431,15 @@ void Jak2Adapter::add_event_handler(Handlers& handlers) {
           wire::canonicalize_events(
               batch, {.authenticated_player_slot = endpoint.snapshot().state.local_player_slot});
           if (end == begin || !handler.send(batch, endpoint, now_ms, false)) {
-            mailbox_.restore_outbound_events(
+            const bool restored = mailbox_.restore_outbound_events(
                 std::vector<core::GameEvent>(events.begin() + begin, events.end()));
+            if (!restored)
+              lg::error("[MP-Events] Failed to restore {} reserved outbound events after send failure.",
+                        events.size() - begin);
+            return;
+          }
+          if (!mailbox_.commit_outbound_events(end - begin)) {
+            lg::error("[MP-Events] Failed to commit {} sent outbound events.", end - begin);
             return;
           }
           begin = end;
