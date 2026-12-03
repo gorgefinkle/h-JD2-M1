@@ -1,0 +1,105 @@
+;; Exercise the production Jak 2 multiplayer event queue in a headless kernel runtime.
+;; The minimal event type layout is loaded from the production multiplayer headers.
+(ml "goal_src/jak2/multiplayer/event/mp-event-h.gc")
+
+;; Isolate queue gating from the wider game session; the queue implementation itself is production code.
+(defun mp-event-known? ((event-id uint))
+  (= event-id (the uint 1)))
+
+(defun mp-event-payload-size ((event-id uint))
+  (if (= event-id (the uint 1))
+      (the-as uint8 4)
+      (the-as uint8 #xff)))
+
+(defun mp-session-in-game? ()
+  #t)
+
+(ml "goal_src/jak2/multiplayer/event/mp-event-queue.gc")
+
+(defun mp-queue-stress-set-event! ((event mp-event) (marker uint))
+  (mem-set32! (the-as pointer event) MP_EVENT_QUEUE_WORDS 0)
+  (set! (-> event etype) (the-as uint8 1))
+  (set! (-> event payload-size) (the-as uint8 4))
+  ;; mp-event data starts at byte offset 16, i.e. uint32 word index 4.
+  (set! (-> (the-as (pointer uint32) event) 4) marker)
+  #t)
+
+(defun mp-queue-stress-enqueue-range! ((start uint) (count uint))
+  (let ((event (new 'stack-no-clear 'mp-event))
+        (index 0))
+    (while (< index count)
+      (mp-queue-stress-set-event! event (+ start index))
+      (when (not (mp-event-enqueue! event))
+        (return #f))
+      (+! index 1))
+    #t))
+
+(defun mp-queue-stress-drain-range! ((start uint) (count uint))
+  (let ((expected start)
+        (drained 0)
+        (success? #t))
+    (while (< drained count)
+      ;; mp-push-local-events only fills an empty output batch.
+      (set! (-> *mp-event-buffer* out-count) (the-as uint8 0))
+      (mp-push-local-events)
+      (let ((batch (-> *mp-event-buffer* out-count)))
+        (when (zero? batch)
+          (return #f))
+        (dotimes (index batch)
+          (let ((event (-> *mp-event-buffer* out-events index)))
+            (when (!= (-> (the-as (pointer uint32) event) 4) expected)
+              (set! success? #f))
+            (+! expected 1)
+            (+! drained 1)))))
+    (and success? (= expected (+ start count)))))
+
+(defun mp-event-queue-runtime-stress-test ()
+  (let ((success? #t))
+    (mp-event-queue-reset!)
+    ;; First expansion: static 64-entry storage to logical capacity 128.
+    (when (not (mp-queue-stress-enqueue-range! 0 128))
+      (set! success? #f))
+    (when (or (!= *mp-event-queue-capacity* 128)
+              (!= *mp-event-queue-count* 128))
+      (set! success? #f))
+
+    ;; Leave a 64-entry prefix in the ring, refill the wrapped portion, then
+    ;; force in-place growth. This exercises the wrapped-prefix relocation path.
+    (when (not (mp-queue-stress-drain-range! 0 64))
+      (set! success? #f))
+    (when (not (mp-queue-stress-enqueue-range! 128 64))
+      (set! success? #f))
+    (when (not (mp-queue-stress-enqueue-range! 192 1))
+      (set! success? #f))
+    (when (or (!= *mp-event-queue-capacity* 256)
+              (!= *mp-event-queue-count* 129))
+      (set! success? #f))
+    (when (not (mp-queue-stress-drain-range! 64 129))
+      (set! success? #f))
+
+    ;; Reset without shrinking, then force every growth step up to 4,096.
+    (mp-event-queue-reset!)
+    (set! (-> *mp-event-buffer* out-count) (the-as uint8 0))
+    (when (not (mp-queue-stress-enqueue-range! 0 4096))
+      (set! success? #f))
+    (when (or (!= *mp-event-queue-capacity* 4096)
+              (!= *mp-event-queue-count* 4096))
+      (set! success? #f))
+
+    ;; A full maximum-sized queue must reject one more event without corrupting it.
+    (let ((overflow (new 'stack-no-clear 'mp-event)))
+      (mp-queue-stress-set-event! overflow 4096)
+      (when (mp-event-enqueue! overflow)
+        (set! success? #f)))
+    (when (!= *mp-event-queue-count* 4096)
+      (set! success? #f))
+
+    (when (not (mp-queue-stress-drain-range! 0 4096))
+      (set! success? #f))
+    (when (or (!= *mp-event-queue-count* 0)
+              (!= *mp-event-queue-capacity* 4096))
+      (set! success? #f))
+
+    (format #t (if success? "PASS~%" "FAIL~%"))))
+
+(mp-event-queue-runtime-stress-test)
