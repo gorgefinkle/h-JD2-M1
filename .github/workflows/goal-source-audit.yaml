@@ -1,0 +1,31 @@
+name: GOAL Source Audit
+on:
+  push:
+    branches:
+      - "audit/**"
+    paths:
+      - "goal_src/**"
+      - "scripts/ci/lint-trailing-whitespace.py"
+      - "scripts/gsrc/check-for-conflicts.py"
+      - "scripts/ci/check-for-asserts.py"
+      - "scripts/ci/lint-characters.py"
+      - "scripts/ci/lint-autoglottonyms.py"
+      - ".github/workflows/goal-source-audit.yaml"
+
+permissions:
+  contents: read
+
+jobs:
+  goal-source-lint:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v7
+      - name: Check GOAL source
+        run: |
+          python ./scripts/ci/lint-trailing-whitespace.py
+          python ./scripts/gsrc/check-for-conflicts.py
+          python ./scripts/ci/check-for-asserts.py
+          python ./scripts/ci/lint-characters.py
+          python ./scripts/ci/lint-autoglottonyms.py

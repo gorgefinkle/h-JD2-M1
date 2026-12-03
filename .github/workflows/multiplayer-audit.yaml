@@ -3,6 +3,16 @@ on:
   push:
     branches:
       - "audit/**"
+    paths:
+      - "common/**"
+      - "game/**"
+      - "test/**"
+      - "third-party/**"
+      - "cmake/**"
+      - "CMakeLists.txt"
+      - "CMakePresets.json"
+      - "tools/run_multiplayer_tests.py"
+      - ".github/workflows/linux-build-gcc.yaml"
 
 permissions:
   contents: read
