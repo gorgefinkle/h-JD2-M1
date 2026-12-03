@@ -830,7 +830,9 @@ void SessionController::handle_gameplay(const ConnectionId connection,
     transport_.close_connection(connection, kInvalidProtocolReason, "invalid gameplay envelope");
     return;
   }
-  if (!player_lifecycle_matches(lifecycle_states_[origin], envelope.lifecycle_generation))
+  if (!player_lifecycle_matches(lifecycle_states_[origin], envelope.lifecycle_generation) ||
+      (announced_lifecycle_generations_[origin] != 0 &&
+       envelope.lifecycle_generation != announced_lifecycle_generations_[origin]))
     return;
   const auto* policy = find_message_policy(adapter_.packets().policies(), envelope.message_id);
   if (!policy || envelope.payload.size() > policy->maximum_payload_bytes ||
