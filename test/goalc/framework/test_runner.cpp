@@ -48,6 +48,9 @@ void CompilerTestRunner::run_static_test(inja::Environment& env,
                                          const std::string& test_file,
                                          const std::vector<std::string>& expected,
                                          std::optional<int> truncate) {
+  // Inja's write() does not create its output directory. Static GOAL tests
+  // must ensure their category directory exists before rendering the template.
+  file_util::create_dir_if_needed(getGeneratedDir(testCategory));
   env.write(test_file, {}, test_file);
   run_test(testCategory, test_file, expected, truncate);
 }
