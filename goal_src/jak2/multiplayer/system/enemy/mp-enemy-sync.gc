@@ -222,7 +222,7 @@
               (when (nonnull? rec)
                 (set! (-> rec pending-death?) (the uint8 0))))
             (when (nonnull? rec)
-              (set! (-> rec pending-death?) (the uint8 1)))))))
+              (set! (-> rec pending-death?) (the uint8 1))))))))
   (none))
 
 (defun mp-enemy-retry-pending-deaths! ()
@@ -233,7 +233,7 @@
         (when (and (nonzero? aid) (nonzero? (-> rec pending-death?)))
           (when (mp-event-enqueue-enemy-death! aid)
             (mp-mark-aid-dead-perm! aid)
-            (set! (-> rec pending-death?) (the uint8 0))))))
+            (set! (-> rec pending-death?) (the uint8 0)))))))
   (none))
 
 (defun mp-enemy-remote-slot-valid? ((slot mp-enemy-state))
