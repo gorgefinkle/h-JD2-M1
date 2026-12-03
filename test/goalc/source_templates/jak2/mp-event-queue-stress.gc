@@ -69,7 +69,7 @@
   (let ((success? #t))
     (mp-event-queue-reset!)
     ;; First expansion: static 64-entry storage to logical capacity 128.
-    (when (not (mp-queue-stress-enqueue-range! 0 128))
+    (when (not (mp-queue-stress-enqueue-range! (the uint 0) (the uint 128)))
       (set! success? #f))
     (when (or (!= *mp-event-queue-capacity* 128)
               (!= *mp-event-queue-count* 128))
@@ -77,22 +77,22 @@
 
     ;; Leave a 64-entry prefix in the ring, refill the wrapped portion, then
     ;; force in-place growth. This exercises the wrapped-prefix relocation path.
-    (when (not (mp-queue-stress-drain-range! 0 64))
+    (when (not (mp-queue-stress-drain-range! (the uint 0) (the uint 64)))
       (set! success? #f))
-    (when (not (mp-queue-stress-enqueue-range! 128 64))
+    (when (not (mp-queue-stress-enqueue-range! (the uint 128) (the uint 64)))
       (set! success? #f))
-    (when (not (mp-queue-stress-enqueue-range! 192 1))
+    (when (not (mp-queue-stress-enqueue-range! (the uint 192) (the uint 1)))
       (set! success? #f))
     (when (or (!= *mp-event-queue-capacity* 256)
               (!= *mp-event-queue-count* 129))
       (set! success? #f))
-    (when (not (mp-queue-stress-drain-range! 64 129))
+    (when (not (mp-queue-stress-drain-range! (the uint 64) (the uint 129)))
       (set! success? #f))
 
     ;; Reset without shrinking, then force every growth step up to 4,096.
     (mp-event-queue-reset!)
     (set! (-> *mp-event-buffer* out-count) (the-as uint8 0))
-    (when (not (mp-queue-stress-enqueue-range! 0 4096))
+    (when (not (mp-queue-stress-enqueue-range! (the uint 0) (the uint 4096)))
       (set! success? #f))
     (when (or (!= *mp-event-queue-capacity* 4096)
               (!= *mp-event-queue-count* 4096))
@@ -100,13 +100,13 @@
 
     ;; A full maximum-sized queue must reject one more event without corrupting it.
     (let ((overflow (new 'stack-no-clear 'mp-event)))
-      (mp-queue-stress-set-event! overflow 4096)
+      (mp-queue-stress-set-event! overflow (the uint 4096))
       (when (mp-event-enqueue! overflow)
         (set! success? #f)))
     (when (!= *mp-event-queue-count* 4096)
       (set! success? #f))
 
-    (when (not (mp-queue-stress-drain-range! 0 4096))
+    (when (not (mp-queue-stress-drain-range! (the uint 0) (the uint 4096)))
       (set! success? #f))
     (when (or (!= *mp-event-queue-count* 0)
               (!= *mp-event-queue-capacity* 4096))
