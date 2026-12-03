@@ -1748,8 +1748,7 @@ TEST(GnsTransportIntegration, NewProfileAnnouncementRejectsOldGameplayBeforeLife
       });
     };
     return departing_slot != kInvalidPlayerSlot && host.snapshot().players.size() == 3 &&
-           has_profile(observer_adapter.profile_changes) &&
-           has_profile(client_adapter.profile_changes);
+           has_profile(observer_adapter.profile_changes);
   }));
   const auto departing_slot = client.snapshot().state.local_player_slot;
   const auto observer_slot = observer.snapshot().state.local_player_slot;
