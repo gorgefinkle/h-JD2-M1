@@ -1,9 +1,9 @@
 ;;-*-Lisp-*-
 (in-package goal)
 
-(defconstant MP_EVENT_QUEUE_INITIAL_CAPACITY (the int 64))
-(defconstant MP_EVENT_QUEUE_MAX_CAPACITY (the int 4096))
-(defconstant MP_EVENT_QUEUE_WORDS (the int 20))
+(defconstant MP_EVENT_QUEUE_INITIAL_CAPACITY 64)
+(defconstant MP_EVENT_QUEUE_MAX_CAPACITY 4096)
+(defconstant MP_EVENT_QUEUE_WORDS 20)
 
 (define-perm *mp-event-queue* (inline-array mp-event) (new 'static 'inline-array mp-event MP_EVENT_QUEUE_INITIAL_CAPACITY))
 (define-perm *mp-event-queue-capacity* int MP_EVENT_QUEUE_INITIAL_CAPACITY)
