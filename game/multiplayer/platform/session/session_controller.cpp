@@ -470,8 +470,8 @@ void SessionController::host_departure(const ConnectionId connection,
             reason);
   send_lifecycle(id, Audience::everyone(), departure);
   send_control({.kind = ControlKind::DEPARTURE,
-                .player_slot = id,
                 .lifecycle_generation = lifecycle_states_[id].generation,
+                .player_slot = id,
                 .reason = static_cast<uint8_t>(departure)},
                Audience::everyone());
   adapter_.player_departed(id, departure);
