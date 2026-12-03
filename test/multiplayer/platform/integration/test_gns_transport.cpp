@@ -1643,6 +1643,62 @@ TEST(GnsTransportIntegration, DuplicateControlsAreSuppressedAndFloodClosesOnlyTh
   EXPECT_EQ(client.snapshot().state.local_player_slot, player_slot);
 }
 
+TEST(GnsTransportIntegration, DepartureControlRejectsQueuedRealTimeFromRetiredGeneration) {
+  RecordingAdapter host_adapter;
+  RecordingAdapter client_adapter;
+  RecordingAdapter observer_adapter;
+  SessionController host(host_adapter);
+  SessionController client(client_adapter);
+  SessionController observer(observer_adapter);
+  ASSERT_TRUE(host.host(host_config(available_udp_port(), 3)));
+  ASSERT_TRUE(client.connect(client_config(host.local_port())));
+  ASSERT_TRUE(observer.connect(client_config(host.local_port())));
+  const auto pump = [&] {
+    const auto now = now_ms();
+    host.pump(now);
+    client.pump(now);
+    observer.pump(now);
+  };
+  ASSERT_TRUE(pump_until(pump, [&] {
+    const auto departing_slot = client.snapshot().state.local_player_slot;
+    const auto has_profile = [&](const auto& profiles) {
+      return std::ranges::any_of(profiles, [&](const auto& value) {
+        return value.player_slot == departing_slot;
+      });
+    };
+    return departing_slot != kInvalidPlayerSlot && host.snapshot().players.size() == 3 &&
+           has_profile(client_adapter.profile_changes) &&
+           has_profile(observer_adapter.profile_changes);
+  }));
+  const auto departing_slot = client.snapshot().state.local_player_slot;
+  const auto observer_slot = observer.snapshot().state.local_player_slot;
+  const auto host_connections = host.snapshot().connections;
+  const auto observer_connection = std::ranges::find_if(
+      host_connections, [&](const auto& value) { return value.player_slot == observer_slot; });
+  ASSERT_NE(observer_connection, host_connections.end());
+
+  const auto departure = encode_control_message(
+      {.kind = ControlKind::DEPARTURE, .player_slot = departing_slot,
+       .lifecycle_generation = 1,
+       .reason = static_cast<uint8_t>(PlayerDepartureReason::LEFT)}, 16);
+  ASSERT_FALSE(departure.empty());
+  const auto departure_frame =
+      encode_message_frame(FrameKind::CONTROL, 0, departure);
+  ASSERT_TRUE(host.transport().send(observer_connection->network.connection_id, departure_frame,
+                                    TransportLane::CONTROL_RELIABLE));
+  ASSERT_TRUE(pump_until(pump, [&] { return observer_adapter.departures.size() == 1; }));
+  EXPECT_EQ(observer_adapter.departures.front(), departing_slot);
+
+  const std::array<uint8_t, 1> stale_payload = {0x77};
+  const auto stale_event = encode_gameplay_envelope(0, 1, 1, stale_payload);
+  const auto stale_frame = encode_message_frame(FrameKind::GAMEPLAY, departing_slot, stale_event);
+  ASSERT_TRUE(host.transport().send(observer_connection->network.connection_id, stale_frame,
+                                    TransportLane::REALTIME_NORMAL));
+  for (size_t update = 0; update < 20; ++update)
+    pump();
+  EXPECT_TRUE(observer_adapter.received.empty());
+}
+
 TEST(GnsTransportIntegration, AdapterCapacityFailureClosesTheSendingConnection) {
   RecordingAdapter host_adapter;
   RecordingAdapter client_adapter;
