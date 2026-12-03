@@ -359,7 +359,7 @@ TEST(PlatformSession, DepartureReasonsRoundTripAndRejectUnknownValues) {
   for (const auto reason : {PlayerDepartureReason::LEFT, PlayerDepartureReason::TIMED_OUT,
                             PlayerDepartureReason::KICKED}) {
     const auto bytes = encode_control_message(
-        {.kind = ControlKind::DEPARTURE, .player_slot = 1, .lifecycle_generation = 42,
+        {.kind = ControlKind::DEPARTURE, .lifecycle_generation = 42, .player_slot = 1,
          .reason = static_cast<uint8_t>(reason)},
         16);
     ASSERT_EQ(bytes.size(), 7u);
@@ -373,8 +373,8 @@ TEST(PlatformSession, DepartureReasonsRoundTripAndRejectUnknownValues) {
     EXPECT_FALSE(decode_control_message(invalid, 16, 8, decoded));
   }
   EXPECT_TRUE(encode_control_message(
-                  {.kind = ControlKind::DEPARTURE, .player_slot = 1, .lifecycle_generation = 42,
-                   .reason = 3},
+                  {.kind = ControlKind::DEPARTURE, .lifecycle_generation = 42,
+                   .player_slot = 1, .reason = 3},
                   16)
                   .empty());
   EXPECT_TRUE(encode_control_message(
