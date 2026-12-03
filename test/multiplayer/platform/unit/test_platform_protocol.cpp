@@ -277,9 +277,10 @@ TEST(PlatformSession, LifecycleBarrierRejectsOldEventsAndOpensNewOccupantSequenc
   EXPECT_EQ(apply_player_lifecycle_update(state, 41, false), LifecycleUpdateResult::STALE);
   EXPECT_TRUE(player_lifecycle_matches(state, 42));
   EXPECT_EQ(apply_player_lifecycle_update(state, 42, true), LifecycleUpdateResult::UNCHANGED);
-  EXPECT_EQ(apply_player_lifecycle_update(state, 1, true), LifecycleUpdateResult::APPLIED);
-  EXPECT_TRUE(player_lifecycle_matches(state, 1));
-  EXPECT_FALSE(player_lifecycle_matches(state, 42));
+  PlayerLifecycleState wrapped{.generation = UINT32_MAX, .active = false};
+  EXPECT_EQ(apply_player_lifecycle_update(wrapped, 1, true), LifecycleUpdateResult::APPLIED);
+  EXPECT_TRUE(player_lifecycle_matches(wrapped, 1));
+  EXPECT_FALSE(player_lifecycle_matches(wrapped, UINT32_MAX));
 }
 
 TEST(PlatformSession, PlayerPingsUseCompactHostMeasurementsAndRejectMalformedLists) {
