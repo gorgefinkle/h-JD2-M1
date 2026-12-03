@@ -169,5 +169,5 @@ TEST_F(Jak2KernelTest, ThrowXmm) {
 
 TEST_F(Jak2KernelTest, MultiplayerEventQueueGrowsAndPreservesFifoThrough4096) {
   shared_compiler->runner.run_static_test(
-      testCategory, "mp-event-queue-stress.gc", {"PASS\n"});
+      "jak2", "mp-event-queue-stress.gc", {"PASS\n"});
 }
