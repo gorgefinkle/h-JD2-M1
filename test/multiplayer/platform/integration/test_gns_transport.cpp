@@ -179,17 +179,22 @@ class RecordingHandler final : public PacketHandler {
 };
 
 std::vector<std::unique_ptr<PacketHandler>> recording_handlers(
-    std::function<ValidatedPayload(const GameplayMessage&)> record) {
+    std::function<ValidatedPayload(const GameplayMessage&)> record,
+    bool include_reliable_policy = false) {
   std::vector<std::unique_ptr<PacketHandler>> handlers;
   handlers.push_back(std::make_unique<RecordingHandler>(kTestPolicy, record));
-  handlers.push_back(std::make_unique<RecordingHandler>(kReliableTestPolicy, std::move(record)));
+  if (include_reliable_policy)
+    handlers.push_back(std::make_unique<RecordingHandler>(kReliableTestPolicy, std::move(record)));
   return handlers;
 }
 
 class RecordingAdapter final : public GameAdapter {
  public:
-  explicit RecordingAdapter(std::string game_id = "test", std::string identity = "test-build")
-      : packets_(recording_handlers([this](const auto& message) { return record(message); }),
+  explicit RecordingAdapter(std::string game_id = "test",
+                            std::string identity = "test-build",
+                            bool include_reliable_policy = false)
+      : packets_(recording_handlers([this](const auto& message) { return record(message); },
+                                    include_reliable_policy),
                  64 * 1024) {
     descriptor_.game_id = std::move(game_id);
     descriptor_.compatibility_identity = std::move(identity);
@@ -1727,7 +1732,7 @@ TEST(GnsTransportIntegration, DepartureControlRejectsQueuedRealTimeFromRetiredGe
 TEST(GnsTransportIntegration, NewProfileAnnouncementRejectsOldGameplayBeforeLifecycleBarrier) {
   RecordingAdapter host_adapter;
   RecordingAdapter client_adapter;
-  RecordingAdapter observer_adapter;
+  RecordingAdapter observer_adapter("test", "test-build", true);
   SessionController host(host_adapter);
   SessionController client(client_adapter);
   SessionController observer(observer_adapter);
