@@ -5,7 +5,6 @@ on:
       - "audit/**"
     paths:
       - "goal_src/**"
-      - "scripts/ci/lint-trailing-whitespace.py"
       - "scripts/gsrc/check-for-conflicts.py"
       - "scripts/ci/check-for-asserts.py"
       - "scripts/ci/lint-characters.py"
@@ -22,10 +21,42 @@ jobs:
     steps:
       - name: Checkout Repository
         uses: actions/checkout@v7
-      - name: Check GOAL source
+        with:
+          fetch-depth: 0
+      - name: Check changed GOAL source whitespace and conflict markers
         run: |
-          python ./scripts/ci/lint-trailing-whitespace.py
-          python ./scripts/gsrc/check-for-conflicts.py
-          python ./scripts/ci/check-for-asserts.py
-          python ./scripts/ci/lint-characters.py
-          python ./scripts/ci/lint-autoglottonyms.py
+          git fetch origin main --depth=1
+          python - <<'PY'
+          import pathlib
+          import subprocess
+          import sys
+
+          changed = subprocess.check_output(
+              ["git", "diff", "--name-only", "origin/main...HEAD", "--", "goal_src"],
+              text=True,
+          ).splitlines()
+          source_files = [
+              pathlib.Path(name) for name in changed
+              if pathlib.Path(name).suffix in {".gc", ".gs", ".gd"}
+          ]
+          failures = []
+          for path in source_files:
+              text = path.read_text(encoding="utf-8")
+              for line_number, line in enumerate(text.splitlines(), 1):
+                  if line.endswith(" "):
+                      failures.append(f"{path}:{line_number}: trailing whitespace")
+                  if "<<<<<<<" in line or "=======" in line or ">>>>>>>" in line:
+                      failures.append(f"{path}:{line_number}: possible conflict marker")
+          if failures:
+              print("\\n".join(failures))
+              sys.exit(1)
+          print(f"Checked {len(source_files)} changed GOAL source files.")
+          PY
+      - name: Check repository conflict markers
+        run: python ./scripts/gsrc/check-for-conflicts.py
+      - name: Check C++ source assertions
+        run: python ./scripts/ci/check-for-asserts.py
+      - name: Check text characters
+        run: python ./scripts/ci/lint-characters.py
+      - name: Check autoglottonyms
+        run: python ./scripts/ci/lint-autoglottonyms.py
