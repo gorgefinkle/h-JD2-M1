@@ -671,6 +671,8 @@ void SessionController::handle_client_control(const ConnectionId connection,
       transport_.close_connection(connection, kInvalidProtocolReason, "invalid roster lifecycle table");
       return;
     }
+    const auto previous_profiles = profiles_;
+    const auto previous_profile_generations = profile_generations_;
     std::vector<PlayerProfile> roster(profiles_.size());
     std::vector<uint32_t> roster_profile_generations(profiles_.size(), 0);
     std::vector<bool> seen(profiles_.size(), false);
@@ -700,7 +702,9 @@ void SessionController::handle_client_control(const ConnectionId connection,
     profile_generations_ = {};
     for (PlayerSlot slot = 0; slot < profiles_.size(); ++slot) {
       profile_generations_[slot] = roster_profile_generations[slot];
-      if (profiles_[slot].player_slot != kInvalidPlayerSlot)
+      if (profiles_[slot].player_slot != kInvalidPlayerSlot &&
+          (previous_profiles[slot] != profiles_[slot] ||
+           previous_profile_generations[slot] != profile_generations_[slot]))
         apply_client_profile_if_ready(slot);
     }
   } else if (message.kind == ControlKind::PLAYER_PINGS) {
