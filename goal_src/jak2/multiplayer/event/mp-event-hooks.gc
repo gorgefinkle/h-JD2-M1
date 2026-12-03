@@ -167,5 +167,5 @@
             (when (and enqueued?
                        (= event-type MP_EVENT_SCENE_START)
                        (not (mp-mountain-resolution-scene? name)))
-              (mp-scene-coordinator-note-start-broadcast! name))))))
+              (mp-scene-coordinator-note-start-broadcast! name)))))))
   (none))
