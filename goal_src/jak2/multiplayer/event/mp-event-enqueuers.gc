@@ -90,8 +90,8 @@
 
 (defun mp-event-enqueue-scene! ((event-type uint) (name string) (load-continue string))
   (let ((event (new 'stack-no-clear 'mp-scene-event)))
-    (mp-event-enqueue! (mp-event-build-scene! event event-type name load-continue)))
-  (none))
+    (return (mp-event-enqueue! (mp-event-build-scene! event event-type name load-continue))))
+  #f)
 
 (defun mp-event-enqueue-warp-gate! ((gate-aid uint)
                                     (phase uint)

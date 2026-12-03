@@ -163,7 +163,9 @@
                          (-> scene-obj load-point-obj)
                          (nonzero? (-> scene-obj load-point-obj)))
                 (set! load-continue (the-as string (-> scene-obj load-point-obj))))))
-          (mp-event-enqueue-scene! event-type name load-continue))
-        (when (and (= event-type MP_EVENT_SCENE_START) (not (mp-mountain-resolution-scene? name)))
-          (mp-scene-coordinator-note-start-broadcast! name)))))
+          (let ((enqueued? (mp-event-enqueue-scene! event-type name load-continue)))
+            (when (and enqueued?
+                       (= event-type MP_EVENT_SCENE_START)
+                       (not (mp-mountain-resolution-scene? name)))
+              (mp-scene-coordinator-note-start-broadcast! name))))))
   (none))
