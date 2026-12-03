@@ -8,6 +8,12 @@
 (ml "goal_src/jak2/engine/math/quaternion-h.gc")
 (ml "goal_src/jak2/multiplayer/event/mp-event-h.gc")
 
+;; The full multiplayer bootstrap provides the logging macro. This focused
+;; headless test suppresses diagnostic output so the queue can be exercised
+;; without loading the unrelated PC logging and timestamp dependencies.
+(defmacro log (level &rest format-args)
+  `(none))
+
 ;; Isolate queue gating from the wider game session; the queue implementation itself is production code.
 (defun mp-event-known? ((event-id uint))
   (= event-id (the uint 1)))
