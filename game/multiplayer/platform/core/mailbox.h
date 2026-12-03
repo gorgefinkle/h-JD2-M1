@@ -42,7 +42,7 @@ class BoundedMailbox {
 
   bool push_back(const std::span<const Value> values) {
     std::lock_guard lock(mutex_);
-    if (values.size() > Capacity - values_.size())
+    if (values.size() > Capacity - values_.size() - reserved_)
       return false;
     values_.insert(values_.end(), values.begin(), values.end());
     return true;
@@ -50,7 +50,7 @@ class BoundedMailbox {
 
   bool push_front(const std::span<const Value> values) {
     std::lock_guard lock(mutex_);
-    if (values.size() > Capacity - values_.size())
+    if (values.size() > Capacity - values_.size() - reserved_)
       return false;
     values_.insert(values_.begin(), values.begin(), values.end());
     return true;
@@ -68,6 +68,38 @@ class BoundedMailbox {
     return result;
   }
 
+  // Reserve capacity while a consumer is attempting to publish the removed values.
+  // Producers cannot fill these slots until the batch is committed or restored.
+  std::vector<Value> take_reserved(const size_t maximum) {
+    std::lock_guard lock(mutex_);
+    const size_t count = std::min(maximum, values_.size());
+    std::vector<Value> result;
+    result.reserve(count);
+    for (size_t index = 0; index < count; ++index) {
+      result.push_back(std::move(values_.front()));
+      values_.pop_front();
+    }
+    reserved_ += count;
+    return result;
+  }
+
+  bool restore_front_reserved(const std::span<const Value> values) {
+    std::lock_guard lock(mutex_);
+    if (values.size() > reserved_)
+      return false;
+    values_.insert(values_.begin(), values.begin(), values.end());
+    reserved_ -= values.size();
+    return true;
+  }
+
+  bool commit_reserved(const size_t count) {
+    std::lock_guard lock(mutex_);
+    if (count > reserved_)
+      return false;
+    reserved_ -= count;
+    return true;
+  }
+
   size_t size() const {
     std::lock_guard lock(mutex_);
     return values_.size();
@@ -75,7 +107,7 @@ class BoundedMailbox {
 
   size_t remaining() const {
     std::lock_guard lock(mutex_);
-    return Capacity - values_.size();
+    return Capacity - values_.size() - reserved_;
   }
 
   template <typename Predicate>
@@ -87,11 +119,13 @@ class BoundedMailbox {
   void clear() {
     std::lock_guard lock(mutex_);
     values_.clear();
+    reserved_ = 0;
   }
 
  private:
   mutable std::mutex mutex_;
   std::deque<Value> values_;
+  size_t reserved_ = 0;
 };
 
 }  // namespace multiplayer::platform
