@@ -62,6 +62,7 @@ jobs:
         run: ./build/goalc/goalc --user-auto --game jak2 --cmd '(begin (make "out/jak2/obj/mp-event-queue.o") (make "out/jak2/obj/mp-event-enqueuers.o") (make "out/jak2/obj/mp-events.o") (make "out/jak2/obj/mp-network.o") (make "out/jak2/obj/mp-session.o") (make "out/jak2/obj/mp-enemy-sync.o") (make "out/jak2/obj/mp-event-hooks.o"))'
 
       - name: Run Jak 2 GOAL Queue Runtime Stress Test
+        # The Jak 2 fixture configures its matching DECI2 listener port in test_runner.cpp.
         timeout-minutes: 10
         run: ./build/goalc-test --gtest_color=yes --gtest_filter=Jak2KernelTest.MultiplayerEventQueueGrowsAndPreservesFifoThrough4096
 
