@@ -27,8 +27,9 @@
   #f)
 
 (defun mp-event-enqueue-enemy-death! ((aid uint))
-  (let ((event (new 'stack-no-clear 'mp-enemy-death-event))) (mp-event-enqueue! (mp-event-build-enemy-death! event aid)))
-  (none))
+  (let ((event (new 'stack-no-clear 'mp-enemy-death-event)))
+    (return (mp-event-enqueue! (mp-event-build-enemy-death! event aid))))
+  #f)
 
 (defun mp-event-enqueue-enemy-gem! ((source-id uint) (gem-index uint) (count float) (total float))
   (let ((event (new 'stack-no-clear 'mp-enemy-gem-event)))
@@ -85,8 +86,9 @@
   (none))
 
 (defun mp-event-enqueue-edge-grab! ((event-type uint) (packed edge-grab-state-event-data))
-  (let ((event (new 'stack-no-clear 'mp-event))) (mp-event-enqueue! (mp-event-build-edge-grab! event event-type packed)))
-  (none))
+  (let ((event (new 'stack-no-clear 'mp-event)))
+    (return (mp-event-enqueue! (mp-event-build-edge-grab! event event-type packed))))
+  #f)
 
 (defun mp-event-enqueue-scene! ((event-type uint) (name string) (load-continue string))
   (let ((event (new 'stack-no-clear 'mp-scene-event)))
