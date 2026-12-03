@@ -51,7 +51,7 @@
       (log 'error "[MP-EventQueue] Refusing to expand a non-full queue.~%")
       (return #f))
     (if (zero? *mp-event-queue-global-buffer?*)
-      (let ((new-queue (new 'global 'inline-array mp-event MP_EVENT_QUEUE_MAX_CAPACITY)))
+      (let ((new-queue (new 'global 'inline-array 'mp-event MP_EVENT_QUEUE_MAX_CAPACITY)))
         (when (not (nonnull? new-queue))
           (log 'error "[MP-EventQueue] Could not allocate the expanded event buffer.~%")
           (return #f))
