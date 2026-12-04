@@ -151,6 +151,11 @@
   ;; Transfer retained FIFO entries only after older entries leave the main queue.
   (when (mp-session-in-game?)
     (while (> *mp-event-retry-queue-count* 0)
+      ;; The primary queue may be full at its hard cap. Keep the retry head
+      ;; untouched until a later outgoing batch creates room.
+      (when (and (mp-event-queue-full?)
+                 (>= *mp-event-queue-capacity* MP_EVENT_QUEUE_MAX_CAPACITY))
+        (return #t))
       (let ((event (the-as mp-event (-> *mp-event-retry-queue* *mp-event-retry-queue-read-ptr*))))
         (when (not (mp-event-enqueue-direct! event)) (return #f))
         (set! *mp-event-retry-queue-read-ptr* (logand (+ *mp-event-retry-queue-read-ptr* 1) (- MP_EVENT_RETRY_QUEUE_CAPACITY 1)))

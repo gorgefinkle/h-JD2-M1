@@ -110,6 +110,9 @@
     (let ((retained (new 'stack-no-clear 'mp-event)) (ordered (new 'stack-no-clear 'mp-event)))
       (mp-queue-stress-set-event! retained (the uint 4096))
       (when (not (mp-event-enqueue-or-retain! retained)) (set! success? #f))
+      ;; A flush against a still-full primary queue must leave the retry intact.
+      (when (not (mp-event-retry-flush!)) (set! success? #f))
+      (when (!= *mp-event-retry-queue-count* 1) (set! success? #f))
       (mp-queue-stress-set-event! ordered (the uint 4097))
       (when (not (mp-event-enqueue! ordered)) (set! success? #f)))
     (when (or (!= *mp-event-queue-count* 4096) (!= *mp-event-retry-queue-count* 2))
