@@ -1340,7 +1340,20 @@ TEST(GnsTransportIntegration, SessionAdmissionProfilesAndRelayStayAboveTransport
   EXPECT_EQ(client.snapshot().connections.front().network.connection_id,
             client.transport().host_connection_id());
   const std::vector<uint8_t> payload(4096, 0x5a);
-  const auto first_sequence = client.send_gameplay(0, Audience::everyone(), payload);
+  std::optional<uint32_t> first_sequence;
+  ASSERT_TRUE(pump_until(
+      [&] {
+        const auto now = now_ms();
+        host.pump(now);
+        client.pump(now);
+        observer.pump(now);
+      },
+      [&] {
+        // Admission enters LOBBY before the client's ACTIVE lifecycle barrier
+        // is necessarily delivered. Wait until the public gameplay send path opens.
+        first_sequence = client.send_gameplay(0, Audience::everyone(), payload);
+        return first_sequence.has_value();
+      }));
   ASSERT_TRUE(first_sequence);
   EXPECT_EQ(*first_sequence, 1u);
   uint64_t host_receive_pump_ms = 0;
