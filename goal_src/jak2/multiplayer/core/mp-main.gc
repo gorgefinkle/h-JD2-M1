@@ -15,6 +15,7 @@
   (let ((status (pc-multi-get-session-status)))
     (mp-update-synchronized-gameplay-state!)
     (when (= status (mp-connection-status in-game))
+      (mp-event-retry-pending!)
       (mp-sync-scene-tick)
       (mp-apply-synchronized-gameplay-state!))
     (player-interaction-tick!)

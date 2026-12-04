@@ -132,8 +132,8 @@
     (set! (-> details charge) charge)
     (set! (-> details target-pos) target-pos)
     (set! (-> details source-pos) source-pos)
-    (mp-event-enqueue-palace-squid! details))
-  (none))
+    (return (mp-event-enqueue-palace-squid! details)))
+  #f)
 
 (defun mp-palace-squid-send-hit-request! ((proc squid) (msg event-message-block))
   (let ((attack-id (the uint (current-time)))
@@ -144,22 +144,26 @@
         (when (and (logtest? (attack-mask penetrate-using) (-> attack mask))
                    (logtest? (penetrate dark-bomb) (-> attack penetrate-using)))
           (set! dark-bomb? 1))))
-    (when (!= (-> proc mp-last-hit-request) attack-id)
+    ;; A repeated attack already accepted by the queue/deferred queue is handled.
+    (when (= (-> proc mp-last-hit-request) attack-id)
+      (return #t))
+    (when (mp-palace-squid-queue-event! MP_PALACE_SQUID_EVT_HIT_REQUEST
+                                        attack-id
+                                        (the-as int attack-id)
+                                        dark-bomb?
+                                        0.0
+                                        (-> proc root trans)
+                                        (if (mp-palace-squid-local-player-valid?)
+                                          (-> *target* control trans)
+                                          (the-as vector #f)))
       (set! (-> proc mp-last-hit-request) attack-id)
-      (mp-palace-squid-queue-event! MP_PALACE_SQUID_EVT_HIT_REQUEST
-                                    attack-id
-                                    (the-as int attack-id)
-                                    dark-bomb?
-                                    0.0
-                                    (-> proc root trans)
-                                    (if (mp-palace-squid-local-player-valid?) (-> *target* control trans) (the-as vector #f)))))
-  (none))
-
+      (return #t))
+    #f))
 (defun mp-palace-squid-should-swallow-attack? ((proc squid) (attacker process) (msg event-message-block))
   (if (and (mp-session-in-game?) (not (mp-session-host?)) (not *mp-processing-remote-event*) proc (nonzero? proc))
-    (begin
-      (when (and attacker (nonzero? attacker) *target* (nonzero? *target*) (= attacker *target*))
-        (mp-palace-squid-send-hit-request! proc msg))
+    (if (and attacker (nonzero? attacker) *target* (nonzero? *target*) (= attacker *target*))
+      ;; Failed enqueue plus failed deferral means the original game hit must proceed.
+      (mp-palace-squid-send-hit-request! proc msg)
       #t)
     #f))
 

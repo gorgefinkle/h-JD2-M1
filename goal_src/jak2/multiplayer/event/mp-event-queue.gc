@@ -12,6 +12,14 @@
 (define-perm *mp-event-queue-count* int 0)
 (define-perm *mp-event-queue-global-buffer?* int 0)
 
+;; Critical gameplay events rejected by the main queue remain here in FIFO order.
+(defconstant MP_EVENT_RETRY_QUEUE_CAPACITY 4096)
+(define-perm *mp-event-retry-queue* (inline-array mp-event)
+  (new 'static 'inline-array mp-event MP_EVENT_RETRY_QUEUE_CAPACITY))
+(define-perm *mp-event-retry-queue-write-ptr* int 0)
+(define-perm *mp-event-retry-queue-read-ptr* int 0)
+(define-perm *mp-event-retry-queue-count* int 0)
+
 (defun mp-event-copy! ((destination mp-event) (source mp-event))
   (when (and (nonnull? destination source))
     (dotimes (word-index MP_EVENT_QUEUE_WORDS)
@@ -36,6 +44,11 @@
   (set! *mp-event-queue-write-ptr* 0)
   (set! *mp-event-queue-read-ptr* 0)
   (set! *mp-event-queue-count* 0)
+  (set! *mp-event-retry-queue-write-ptr* 0)
+  (set! *mp-event-retry-queue-read-ptr* 0)
+  (set! *mp-event-retry-queue-count* 0)
+  (when (nonnull? *mp-event-retry-queue*)
+    (mem-set32! (the-as pointer *mp-event-retry-queue*) (* MP_EVENT_RETRY_QUEUE_CAPACITY MP_EVENT_QUEUE_WORDS) 0))
   (when (nonnull? *mp-event-queue*)
     (mem-set32! (the-as pointer *mp-event-queue*) (* *mp-event-queue-capacity* MP_EVENT_QUEUE_WORDS) 0))
   (none))
@@ -107,6 +120,47 @@
          (log 'error "[MP-EventQueue] Pending-event capacity exhausted; event ID ~D rejected.~%" (-> event etype))
          #f)))
     (else (mp-event-queue-append! event))))
+
+(defun mp-event-retry-queue-append! ((event mp-event))
+  (when (or (not (nonnull? event))
+            (>= *mp-event-retry-queue-count* MP_EVENT_RETRY_QUEUE_CAPACITY))
+    (return #f))
+  (let ((destination (the-as mp-event (-> *mp-event-retry-queue* *mp-event-retry-queue-write-ptr*))))
+    (when (not (mp-event-copy! destination event))
+      (return #f))
+    (set! *mp-event-retry-queue-write-ptr*
+          (logand (+ *mp-event-retry-queue-write-ptr* 1) (- MP_EVENT_RETRY_QUEUE_CAPACITY 1)))
+    (+! *mp-event-retry-queue-count* 1)
+    #t))
+
+(defun mp-event-enqueue-retryable! ((event mp-event))
+  (cond
+    ((not (nonnull? event)) #f)
+    ((not (mp-session-in-game?)) #f)
+    ((not (mp-event-known? (-> event etype))) #f)
+    ((!= (-> event payload-size) (mp-event-payload-size (-> event etype))) #f)
+    ;; Once one critical event is deferred, later critical events join the same FIFO.
+    ((> *mp-event-retry-queue-count* 0) (mp-event-retry-queue-append! event))
+    ((mp-event-enqueue! event) #t)
+    (else (mp-event-retry-queue-append! event))))
+
+(defun mp-event-retry-pending! ()
+  (when (not (mp-session-in-game?))
+    (return (the uint 0)))
+  (let ((event (new 'stack-no-clear 'mp-event))
+        (sent (the uint 0)))
+    (while (> *mp-event-retry-queue-count* 0)
+      (let ((source (the-as mp-event (-> *mp-event-retry-queue* *mp-event-retry-queue-read-ptr*))))
+        (when (not (mp-event-copy! event source))
+          (return sent))
+        ;; Only remove the head after the production queue confirms acceptance.
+        (when (not (mp-event-enqueue! event))
+          (return sent)))
+      (set! *mp-event-retry-queue-read-ptr*
+            (logand (+ *mp-event-retry-queue-read-ptr* 1) (- MP_EVENT_RETRY_QUEUE_CAPACITY 1)))
+      (-! *mp-event-retry-queue-count* 1)
+      (+! sent 1))
+    sent))
 
 (defun mp-push-local-events ()
   (when (and (nonnull? *mp-event-buffer*) (zero? (-> *mp-event-buffer* out-count)))

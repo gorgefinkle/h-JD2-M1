@@ -98,7 +98,8 @@
               (!= *mp-event-queue-count* 4096))
       (set! success? #f))
 
-    ;; A full maximum-sized queue must reject one more event without corrupting it.
+    ;; A full maximum-sized queue rejects direct enqueue but retryable gameplay
+    ;; events are retained in the bounded FIFO instead of being discarded.
     (let ((overflow (new 'stack-no-clear 'mp-event)))
       (mp-queue-stress-set-event! overflow (the uint 4096))
       (when (mp-event-enqueue! overflow)
@@ -106,7 +107,34 @@
     (when (!= *mp-event-queue-count* 4096)
       (set! success? #f))
 
+    (dotimes (index 3)
+      (let ((deferred (new 'stack-no-clear 'mp-event)))
+        (mp-queue-stress-set-event! deferred (+ (the uint 4096) index))
+        (when (not (mp-event-enqueue-retryable! deferred))
+          (set! success? #f))))
+    (when (!= *mp-event-retry-queue-count* 3)
+      (set! success? #f))
+    ;; A failed retry must leave the head in place while the main queue is full.
+    (mp-event-retry-pending!)
+    (when (!= *mp-event-retry-queue-count* 3)
+      (set! success? #f))
+
     (when (not (mp-queue-stress-drain-range! (the uint 0) (the uint 4096)))
+      (set! success? #f))
+
+    ;; A newer event must not bypass the three older deferred events.
+    (let ((deferred (new 'stack-no-clear 'mp-event)))
+      (mp-queue-stress-set-event! deferred (the uint 4099))
+      (when (not (mp-event-enqueue-retryable! deferred))
+        (set! success? #f)))
+    (when (or (!= *mp-event-retry-queue-count* 4)
+              (!= *mp-event-queue-count* 0))
+      (set! success? #f))
+    (mp-event-retry-pending!)
+    (when (or (!= *mp-event-retry-queue-count* 0)
+              (!= *mp-event-queue-count* 4))
+      (set! success? #f))
+    (when (not (mp-queue-stress-drain-range! (the uint 4096) (the uint 4)))
       (set! success? #f))
     (when (or (!= *mp-event-queue-count* 0)
               (!= *mp-event-queue-capacity* 4096))
