@@ -470,6 +470,52 @@ TEST(Jak2GoalBridge, NativeEventDefinitionsMatchEveryGoalIdAndPayloadSize) {
   }
 }
 
+// Guard the producer contract separately from the queue stress test: an event
+// that cannot be retained must not cause the local gameplay action to be swallowed.
+TEST(Jak2GoalSource, HitRequestProducersPreserveLocalFallbackWhenRetentionFails) {
+  const auto actor_source = file_util::read_text_file(
+      fs::path(MP_SOURCE_ROOT) / "goal_src/jak2/multiplayer/actors/mp-actor-hit-sync.gc");
+  const auto actor_handler_start = actor_source.find("(defun mp-actor-handle-attack-hijack");
+  ASSERT_NE(actor_handler_start, std::string::npos);
+  const auto actor_handler_end = actor_source.find("(defun mp-actor-broadcast-attack", actor_handler_start);
+  ASSERT_NE(actor_handler_end, std::string::npos);
+  const auto actor_handler = actor_source.substr(actor_handler_start,
+                                                  actor_handler_end - actor_handler_start);
+  const auto retained_check = actor_handler.find("(if (mp-actor-send-local-hit-request!");
+  ASSERT_NE(retained_check, std::string::npos);
+  const auto retained_action = actor_handler.find("(return 'block)", retained_check);
+  ASSERT_NE(retained_action, std::string::npos);
+  const auto fallback_action = actor_handler.find("(return 'allow)", retained_action);
+  ASSERT_NE(fallback_action, std::string::npos);
+  EXPECT_LT(retained_check, retained_action);
+  EXPECT_LT(retained_action, fallback_action);
+
+  const auto squid_source = file_util::read_text_file(
+      fs::path(MP_SOURCE_ROOT) / "goal_src/jak2/multiplayer/system/boss/mp-palace-squid-sync.gc");
+  const auto squid_request_start = squid_source.find("(defun mp-palace-squid-send-hit-request!");
+  ASSERT_NE(squid_request_start, std::string::npos);
+  const auto squid_request_end = squid_source.find("(defun mp-palace-squid-should-swallow-attack?",
+                                                   squid_request_start);
+  ASSERT_NE(squid_request_end, std::string::npos);
+  const auto squid_request = squid_source.substr(squid_request_start,
+                                                  squid_request_end - squid_request_start);
+  const auto queued_check = squid_request.find("(when (mp-palace-squid-queue-event!");
+  ASSERT_NE(queued_check, std::string::npos);
+  const auto remembered_request = squid_request.find("(set! (-> proc mp-last-hit-request) attack-id)",
+                                                      queued_check);
+  ASSERT_NE(remembered_request, std::string::npos);
+  EXPECT_LT(queued_check, remembered_request);
+
+  const auto squid_hijack_start = squid_request_end;
+  const auto squid_hijack_end = squid_source.find("(defun mp-palace-squid-note-grenade-spawn!",
+                                                  squid_hijack_start);
+  ASSERT_NE(squid_hijack_end, std::string::npos);
+  const auto squid_hijack = squid_source.substr(squid_hijack_start,
+                                                 squid_hijack_end - squid_hijack_start);
+  EXPECT_NE(squid_hijack.find("(mp-palace-squid-send-hit-request! proc msg)"),
+            std::string::npos);
+}
+
 TEST(Jak2GoalBridge, GungameStateHandlersPreserveEventReplies) {
   ASSERT_TRUE(file_util::setup_project_path(fs::path(MP_SOURCE_ROOT), true));
   goos::Interpreter interpreter;
