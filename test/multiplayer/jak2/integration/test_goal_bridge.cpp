@@ -608,6 +608,65 @@ TEST(Jak2GoalSource, UnderSigPuzzleEventsUseRetainedQueue) {
   check_producer("(defun send-under-sig-task!");
 }
 
+TEST(Jak2GoalSource, OneShotGameplayEventsUseRetainedQueue) {
+  const auto task_source = file_util::read_text_file(
+      fs::path(MP_SOURCE_ROOT) / "goal_src/jak2/multiplayer/data/mp-task-sync-hooks.gc");
+  const auto task_start = task_source.find("(defun send-task-close-request!");
+  const auto task_end = task_source.find("\n(defun mp-task-hook-drill-eggs-resolution-close!", task_start);
+  ASSERT_NE(task_start, std::string::npos);
+  ASSERT_NE(task_end, std::string::npos);
+  const auto task_producer = task_source.substr(task_start, task_end - task_start);
+  EXPECT_NE(task_producer.find("(mp-event-enqueue-or-retain! event)"), std::string::npos);
+  EXPECT_EQ(task_producer.find("(mp-event-enqueue! event)"), std::string::npos);
+
+  const auto event_source = file_util::read_text_file(
+      fs::path(MP_SOURCE_ROOT) / "goal_src/jak2/multiplayer/event/mp-event-handlers.gc");
+  const auto collectable_start = event_source.find("(defun collectable-sync-counts!");
+  const auto collectable_end = event_source.find("\n(defun orb-apply-collected-aid!", collectable_start);
+  ASSERT_NE(collectable_start, std::string::npos);
+  ASSERT_NE(collectable_end, std::string::npos);
+  const auto collectable_producer =
+      event_source.substr(collectable_start, collectable_end - collectable_start);
+  EXPECT_NE(collectable_producer.find("(mp-event-enqueue-or-retain! evt)"), std::string::npos);
+  EXPECT_EQ(collectable_producer.find("(mp-event-enqueue! evt)"), std::string::npos);
+
+  const auto minigame_source = file_util::read_text_file(
+      fs::path(MP_SOURCE_ROOT) / "goal_src/jak2/multiplayer/mission/minigame-score-sync.gc");
+  const auto minigame_start = minigame_source.find("(defun minigame-send-score!");
+  const auto minigame_end = minigame_source.find("\n(defun minigame-mission-open?", minigame_start);
+  ASSERT_NE(minigame_start, std::string::npos);
+  ASSERT_NE(minigame_end, std::string::npos);
+  const auto minigame_producer = minigame_source.substr(minigame_start, minigame_end - minigame_start);
+  const auto minigame_enqueue =
+      minigame_producer.find("(mp-event-enqueue-or-retain! event)");
+  const auto minigame_cache =
+      minigame_producer.find("(set! (-> *minigame-scores* player-slot) score)");
+  ASSERT_NE(minigame_enqueue, std::string::npos);
+  ASSERT_NE(minigame_cache, std::string::npos);
+  EXPECT_LT(minigame_enqueue, minigame_cache);
+  EXPECT_EQ(minigame_producer.find("(mp-event-enqueue! event)"), std::string::npos);
+
+  const auto strip_source = file_util::read_text_file(
+      fs::path(MP_SOURCE_ROOT) / "goal_src/jak2/multiplayer/mission/strip-grenade-sync.gc");
+  const auto strip_start = strip_source.find("(defun send-strip-grenade-control!");
+  const auto strip_end = strip_source.find("\n(defun strip-grenade-reset-local-task!", strip_start);
+  ASSERT_NE(strip_start, std::string::npos);
+  ASSERT_NE(strip_end, std::string::npos);
+  const auto strip_producer = strip_source.substr(strip_start, strip_end - strip_start);
+  EXPECT_NE(strip_producer.find("(mp-event-enqueue-or-retain! event)"), std::string::npos);
+  EXPECT_EQ(strip_producer.find("(mp-event-enqueue! event)"), std::string::npos);
+
+  const auto mech_source = file_util::read_text_file(
+      fs::path(MP_SOURCE_ROOT) / "goal_src/jak2/multiplayer/actors/mech-replica.gc");
+  const auto mech_start = mech_source.find("(defun report-mech-block-grab!");
+  const auto mech_end = mech_source.find("\n(defbehavior mech-block-claim!", mech_start);
+  ASSERT_NE(mech_start, std::string::npos);
+  ASSERT_NE(mech_end, std::string::npos);
+  const auto mech_producer = mech_source.substr(mech_start, mech_end - mech_start);
+  EXPECT_NE(mech_producer.find("(mp-event-enqueue-or-retain! event)"), std::string::npos);
+  EXPECT_EQ(mech_producer.find("(mp-event-enqueue! event)"), std::string::npos);
+}
+
 TEST(Jak2GoalBridge, GungameStateHandlersPreserveEventReplies) {
   ASSERT_TRUE(file_util::setup_project_path(fs::path(MP_SOURCE_ROOT), true));
   goos::Interpreter interpreter;

@@ -77,7 +77,7 @@
       (when host?
         (set! (-> evt payload count) count)
         (set! (-> evt payload total) total)
-        (mp-event-enqueue! evt))))
+        (mp-event-enqueue-or-retain! evt))))
   (none))
 
 (defun orb-apply-collected-aid! ((aid uint))

@@ -56,7 +56,7 @@
   (let ((event (new 'stack-no-clear 'strip-grenade-control-event)))
     (when (and (nonnull? event) (mp-event-prepare! event MP_EVENT_STRIP_GRENADE_CONTROL))
       (set! (-> event payload) (the uint8 action))
-      (mp-event-enqueue! event)))
+      (mp-event-enqueue-or-retain! event)))
   (none))
 
 (defun strip-grenade-reset-local-task! ()

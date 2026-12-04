@@ -22,9 +22,9 @@
                (mp-player-slot-valid? player-slot)
                (!= score (-> *minigame-scores* player-slot))
                (mp-event-prepare! event MP_EVENT_MINIGAME_SCORE))
-      (set! (-> *minigame-scores* player-slot) score)
       (set! (-> event payload) (the uint16 (min score #xffff)))
-      (mp-event-enqueue! event)))
+      (when (mp-event-enqueue-or-retain! event)
+        (set! (-> *minigame-scores* player-slot) score))))
   (none))
 
 (defun minigame-mission-open? ((node game-task-node))
