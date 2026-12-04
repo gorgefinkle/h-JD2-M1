@@ -463,7 +463,7 @@
                     (enemy-retry-pending-cue! aid rec)
                     (when (nonnull? (-> enemy root))
                       (mp-enemy-apply-state enemy slot))))))))))
-  #t)
+  #t))
 
 (defun mp-sync-enemies-update ()
   (mp-enemy-retry-pending-deaths!)

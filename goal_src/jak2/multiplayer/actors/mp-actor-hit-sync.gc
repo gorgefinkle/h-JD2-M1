@@ -307,8 +307,8 @@
          new-hp
          (-> details penetrate))
     (log 'debug "knock=~D~%" (-> details knocked-type))
-    (mp-event-enqueue-actor-attack! event-type details))
-  #t)
+    (return (mp-event-enqueue-actor-attack! event-type details)))
+  #f)
 
 (defun mp-actor-local-hit-duplicate? ((e-proc enemy) (info attack-info))
   (when (not (nonnull? e-proc))
@@ -357,27 +357,22 @@
   (when (nonnull? e-proc attacker arg3)
     (let ((info (mp-actor-event-attack-info arg3))
           (net-id (-> e-proc net-id))
-          (event-type MP_EVENT_ATTACK_ENEMY)
           (new-hp (max 0 (- (-> e-proc hit-points) (damage-amount-from-attack e-proc attacker arg3)))))
-      (when (zero? net-id)
-        (return #f))
+      (when (zero? net-id) (return #f))
       (if (type? e-proc citizen)
         (let ((rec (get-traffic-record net-id)))
-          (when (not (nonnull? rec))
-            (return #f))
-          (when (nonnull? info)
-            (set! (-> rec last-local-attack-id) (-> info id)))
-          (set! (-> rec last-local-attack-time) (current-time))
-          (set! event-type MP_EVENT_ATTACK_PED))
+          (when (not (nonnull? rec)) (return #f))
+          (when (mp-actor-send-attack-event! e-proc attacker info arg3 MP_EVENT_ATTACK_PED net-id new-hp)
+            (when (nonnull? info) (set! (-> rec last-local-attack-id) (-> info id)))
+            (set! (-> rec last-local-attack-time) (current-time))
+            (return #t)))
         (let ((rec (mp-get-enemy-auth net-id)))
-          (when (not (nonnull? rec))
-            (return #f))
-          (when (nonnull? info)
-            (set! (-> rec last-local-attack-id) (-> info id)))
-          (set! (-> rec last-local-attack-time) (current-time))))
-      (mp-actor-send-attack-event! e-proc attacker info arg3 event-type net-id new-hp)
-      (return #t)))
-  #f)
+          (when (not (nonnull? rec)) (return #f))
+          (when (mp-actor-send-attack-event! e-proc attacker info arg3 MP_EVENT_ATTACK_ENEMY net-id new-hp)
+            (when (nonnull? info) (set! (-> rec last-local-attack-id) (-> info id)))
+            (set! (-> rec last-local-attack-time) (current-time))
+            (return #t)))))
+  #f))
 
 (defun mp-actor-handle-attack-hijack ((e-proc enemy) (attacker process) (arg3 event-message-block))
   (when (not (nonnull? e-proc))
@@ -395,8 +390,9 @@
       (when (and (not (mp-actor-hit-authoritative? e-proc))
                  (mp-actor-in-hit-reaction? e-proc)
                  (not (mp-actor-local-hit-fatal? e-proc attacker arg3)))
-        (mp-actor-send-local-hit-request! e-proc attacker arg3)
-        (return 'block))))
+        (if (mp-actor-send-local-hit-request! e-proc attacker arg3)
+          (return 'block)
+          (return 'allow)))))
   'allow)
 
 (defun mp-actor-broadcast-attack ((e-proc enemy) (attacker process) (arg3 event-message-block))
@@ -406,29 +402,17 @@
         (let ((net-id (-> e-proc net-id)))
           (when (nonzero? net-id)
             (let ((rec (get-traffic-record net-id)))
-              (when rec
-                (if info (set! (-> rec last-local-attack-id) (-> info id)))
-                (set! (-> rec last-local-attack-time) (current-time))
-                (mp-actor-send-attack-event! e-proc
-                                             attacker
-                                             info
-                                             arg3
-                                             MP_EVENT_ATTACK_PED
-                                             net-id
-                                             (-> e-proc hit-points)))
-              (when (not rec)
+              (when (and (nonnull? rec)
+                         (mp-actor-send-attack-event! e-proc attacker info arg3 MP_EVENT_ATTACK_PED net-id (-> e-proc hit-points)))
+                (when (nonnull? info) (set! (-> rec last-local-attack-id) (-> info id)))
+                (set! (-> rec last-local-attack-time) (current-time)))
+              (when (not (nonnull? rec))
                 (log 'debug "[MP-ActorHit] Ped broadcast blocked: missing traffic record nid=~D~%" net-id)))))
         (let ((net-id (-> e-proc net-id)))
           (when (and (nonzero? net-id) (not (type? e-proc bot)))
             (let ((rec (mp-get-enemy-auth net-id)))
-              (when rec
-                (if info (set! (-> rec last-local-attack-id) (-> info id)))
-                (set! (-> rec last-local-attack-time) (current-time))
-                (mp-actor-send-attack-event! e-proc
-                                             attacker
-                                             info
-                                             arg3
-                                             MP_EVENT_ATTACK_ENEMY
-                                             net-id
-                                             (-> e-proc hit-points)))))))))
+              (when (and (nonnull? rec)
+                         (mp-actor-send-attack-event! e-proc attacker info arg3 MP_EVENT_ATTACK_ENEMY net-id (-> e-proc hit-points)))
+                (when (nonnull? info) (set! (-> rec last-local-attack-id) (-> info id)))
+                (set! (-> rec last-local-attack-time) (current-time)))))))))
   #f)

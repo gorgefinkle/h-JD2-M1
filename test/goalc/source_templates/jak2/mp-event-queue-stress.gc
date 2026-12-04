@@ -106,9 +106,18 @@
     (when (!= *mp-event-queue-count* 4096)
       (set! success? #f))
 
-    (when (not (mp-queue-stress-drain-range! (the uint 0) (the uint 4096)))
+    ;; A retained critical event must remain ordered ahead of newer producers.
+    (let ((retained (new 'stack-no-clear 'mp-event)) (ordered (new 'stack-no-clear 'mp-event)))
+      (mp-queue-stress-set-event! retained (the uint 4096))
+      (when (not (mp-event-enqueue-or-retain! retained)) (set! success? #f))
+      (mp-queue-stress-set-event! ordered (the uint 4097))
+      (when (not (mp-event-enqueue! ordered)) (set! success? #f)))
+    (when (or (!= *mp-event-queue-count* 4096) (!= *mp-event-retry-queue-count* 2))
       (set! success? #f))
-    (when (or (!= *mp-event-queue-count* 0)
+
+    (when (not (mp-queue-stress-drain-range! (the uint 0) (the uint 4098)))
+      (set! success? #f))
+    (when (or (!= *mp-event-queue-count* 0) (!= *mp-event-retry-queue-count* 0)
               (!= *mp-event-queue-capacity* 4096))
       (set! success? #f))
 

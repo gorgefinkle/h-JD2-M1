@@ -125,9 +125,10 @@
   (none))
 
 (defun mp-event-enqueue-palace-squid! ((details mp-palace-squid-build-data))
-  (let ((event (new 'stack-no-clear 'mp-palace-squid-event)))
-    (mp-event-enqueue! (mp-event-build-palace-squid! event details)))
-  (none))
+  (when (nonnull? details)
+    (let ((event (new 'stack-no-clear 'mp-palace-squid-event)))
+      (return (mp-event-enqueue-or-retain! (mp-event-build-palace-squid! event details)))))
+  #f)
 
 (defun mp-event-enqueue-widow-spydroid! ((spydroid-aid uint)
                                          (launch-slot int)
@@ -176,8 +177,8 @@
 (defun mp-event-enqueue-actor-attack! ((event-type uint) (details mp-ped-attack-event-data))
   (when (nonnull? details)
     (let ((event (new 'stack-no-clear 'mp-actor-attack-event)))
-      (mp-event-enqueue! (mp-event-build-actor-attack! event event-type details))))
-  (none))
+      (return (mp-event-enqueue-or-retain! (mp-event-build-actor-attack! event event-type details)))))
+  #f)
 
 (defun mp-event-enqueue-battle! ((details mp-battle-build-data))
   (when (nonnull? details)

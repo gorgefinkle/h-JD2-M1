@@ -12,6 +12,12 @@
 (define-perm *mp-event-queue-count* int 0)
 (define-perm *mp-event-queue-global-buffer?* int 0)
 
+(defconstant MP_EVENT_RETRY_QUEUE_CAPACITY 256)
+(define-perm *mp-event-retry-queue* (inline-array mp-event) (new 'static 'inline-array mp-event MP_EVENT_RETRY_QUEUE_CAPACITY))
+(define-perm *mp-event-retry-queue-write-ptr* int 0)
+(define-perm *mp-event-retry-queue-read-ptr* int 0)
+(define-perm *mp-event-retry-queue-count* int 0)
+
 (defun mp-event-copy! ((destination mp-event) (source mp-event))
   (when (and (nonnull? destination source))
     (dotimes (word-index MP_EVENT_QUEUE_WORDS)
@@ -32,10 +38,27 @@
 (defun mp-event-queue-full? ()
   (>= *mp-event-queue-count* *mp-event-queue-capacity*))
 
+(defun mp-event-retry-queue-full? ()
+  (>= *mp-event-retry-queue-count* MP_EVENT_RETRY_QUEUE_CAPACITY))
+
+(defun mp-event-retry-append! ((event mp-event))
+  (when (or (not (nonnull? event)) (mp-event-retry-queue-full?))
+    (return #f))
+  (let ((destination (the-as mp-event (-> *mp-event-retry-queue* *mp-event-retry-queue-write-ptr*))))
+    (if (mp-event-copy! destination event)
+      (begin
+        (set! *mp-event-retry-queue-write-ptr* (logand (+ *mp-event-retry-queue-write-ptr* 1) (- MP_EVENT_RETRY_QUEUE_CAPACITY 1)))
+        (+! *mp-event-retry-queue-count* 1)
+        #t)
+      #f)))
+
 (defun mp-event-queue-reset! ()
   (set! *mp-event-queue-write-ptr* 0)
   (set! *mp-event-queue-read-ptr* 0)
   (set! *mp-event-queue-count* 0)
+  (set! *mp-event-retry-queue-write-ptr* 0)
+  (set! *mp-event-retry-queue-read-ptr* 0)
+  (set! *mp-event-retry-queue-count* 0)
   (when (nonnull? *mp-event-queue*)
     (mem-set32! (the-as pointer *mp-event-queue*) (* *mp-event-queue-capacity* MP_EVENT_QUEUE_WORDS) 0))
   (none))
@@ -90,7 +113,7 @@
         (log 'debug "[MP-EventQueue] Failed to enqueue event id=~D.~%" (-> event etype))
         #f))))
 
-(defun mp-event-enqueue! ((event mp-event))
+(defun mp-event-enqueue-direct! ((event mp-event))
   (cond
     ((not (nonnull? event)) (log 'debug "[MP-EventQueue] Rejected null event.~%") #f)
     ((not (mp-event-known? (-> event etype)))
@@ -108,6 +131,32 @@
          #f)))
     (else (mp-event-queue-append! event))))
 
+(defun mp-event-enqueue! ((event mp-event))
+  ;; Pending retries keep FIFO priority over newer producers.
+  (when (and (nonnull? event) (mp-event-known? (-> event etype))
+             (= (-> event payload-size) (mp-event-payload-size (-> event etype)))
+             (mp-session-in-game?) (> *mp-event-retry-queue-count* 0))
+    (return (mp-event-retry-append! event)))
+  (mp-event-enqueue-direct! event))
+
+(defun mp-event-enqueue-or-retain! ((event mp-event))
+  ;; Critical actions use this API to survive primary-queue saturation.
+  (when (or (not (nonnull? event)) (not (mp-event-known? (-> event etype)))
+            (!= (-> event payload-size) (mp-event-payload-size (-> event etype)))
+            (not (mp-session-in-game?)))
+    (return #f))
+  (if (mp-event-enqueue! event) #t (mp-event-retry-append! event)))
+
+(defun mp-event-retry-flush! ()
+  ;; Transfer retained FIFO entries only after older entries leave the main queue.
+  (when (mp-session-in-game?)
+    (while (> *mp-event-retry-queue-count* 0)
+      (let ((event (the-as mp-event (-> *mp-event-retry-queue* *mp-event-retry-queue-read-ptr*))))
+        (when (not (mp-event-enqueue-direct! event)) (return #f))
+        (set! *mp-event-retry-queue-read-ptr* (logand (+ *mp-event-retry-queue-read-ptr* 1) (- MP_EVENT_RETRY_QUEUE_CAPACITY 1)))
+        (-! *mp-event-retry-queue-count* 1))))
+  #t)
+
 (defun mp-push-local-events ()
   (when (and (nonnull? *mp-event-buffer*) (zero? (-> *mp-event-buffer* out-count)))
     (let ((out-index 0))
@@ -119,4 +168,5 @@
         (-! *mp-event-queue-count* 1)
         (+! out-index 1))
       (set! (-> *mp-event-buffer* out-count) (the-as uint8 out-index))))
+  (mp-event-retry-flush!)
   (none))
