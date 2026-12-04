@@ -807,9 +807,13 @@ void SessionController::handle_lifecycle(const ConnectionId connection,
   }
   if (!envelope.active) {
     const auto profile_generation = profile_generations_[envelope.player_slot];
+    // An inactive snapshot can cross the CONTROL_RELIABLE lane after the
+    // matching profile has already arrived. Preserve a profile from the same
+    // generation; only a strictly newer retirement generation invalidates it.
+    // Host departure advances the generation before publishing its inactive
+    // barrier, so genuinely retired profiles are still cleared here.
     if (profile_generation != 0 &&
-        (profile_generation == envelope.generation ||
-         sequence_is_newer(envelope.generation, profile_generation))) {
+        sequence_is_newer(envelope.generation, profile_generation)) {
       profiles_[envelope.player_slot] = {};
       profile_generations_[envelope.player_slot] = 0;
     }
