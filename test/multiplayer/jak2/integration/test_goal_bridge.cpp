@@ -475,9 +475,35 @@ TEST(Jak2GoalBridge, NativeEventDefinitionsMatchEveryGoalIdAndPayloadSize) {
 TEST(Jak2GoalSource, HitRequestProducersPreserveLocalFallbackWhenRetentionFails) {
   const auto actor_source = file_util::read_text_file(
       fs::path(MP_SOURCE_ROOT) / "goal_src/jak2/multiplayer/actors/mp-actor-hit-sync.gc");
-  const auto actor_handler_start = actor_source.find("(defun mp-actor-handle-attack-hijack");
+  const auto actor_request_start = actor_source.find("(defun mp-actor-send-local-hit-request!");
+  ASSERT_NE(actor_request_start, std::string::npos);
+  const auto actor_handler_start = actor_source.find("(defun mp-actor-handle-attack-hijack",
+                                                     actor_request_start);
   ASSERT_NE(actor_handler_start, std::string::npos);
-  const auto actor_handler_end = actor_source.find("(defun mp-actor-broadcast-attack", actor_handler_start);
+  const auto actor_request = actor_source.substr(actor_request_start,
+                                                  actor_handler_start - actor_request_start);
+  const auto check_actor_branch = [&](const std::string& event_type) {
+    const auto send_check = actor_request.find(
+        "(when (mp-actor-send-attack-event! e-proc attacker info arg3 " + event_type +
+        " net-id new-hp)");
+    ASSERT_NE(send_check, std::string::npos);
+    const auto remembered_attack =
+        actor_request.find("(set! (-> rec last-local-attack-id)", send_check);
+    const auto remembered_time =
+        actor_request.find("(set! (-> rec last-local-attack-time)", send_check);
+    const auto accepted_return = actor_request.find("(return #t)", send_check);
+    ASSERT_NE(remembered_attack, std::string::npos);
+    ASSERT_NE(remembered_time, std::string::npos);
+    ASSERT_NE(accepted_return, std::string::npos);
+    EXPECT_LT(send_check, remembered_attack);
+    EXPECT_LT(remembered_attack, remembered_time);
+    EXPECT_LT(remembered_time, accepted_return);
+  };
+  check_actor_branch("MP_EVENT_ATTACK_PED");
+  check_actor_branch("MP_EVENT_ATTACK_ENEMY");
+
+  const auto actor_handler_end = actor_source.find("(defun mp-actor-broadcast-attack",
+                                                   actor_handler_start);
   ASSERT_NE(actor_handler_end, std::string::npos);
   const auto actor_handler = actor_source.substr(actor_handler_start,
                                                   actor_handler_end - actor_handler_start);
@@ -503,8 +529,12 @@ TEST(Jak2GoalSource, HitRequestProducersPreserveLocalFallbackWhenRetentionFails)
   ASSERT_NE(queued_check, std::string::npos);
   const auto remembered_request = squid_request.find("(set! (-> proc mp-last-hit-request) attack-id)",
                                                       queued_check);
+  const auto accepted_return = squid_request.find("(return #t)", queued_check);
   ASSERT_NE(remembered_request, std::string::npos);
+  ASSERT_NE(accepted_return, std::string::npos);
   EXPECT_LT(queued_check, remembered_request);
+  EXPECT_LT(remembered_request, accepted_return);
+  EXPECT_GT(squid_request.rfind("#f)"), accepted_return);
 
   const auto squid_hijack_start = squid_request_end;
   const auto squid_hijack_end = squid_source.find("(defun mp-palace-squid-note-grenade-spawn!",
@@ -512,8 +542,11 @@ TEST(Jak2GoalSource, HitRequestProducersPreserveLocalFallbackWhenRetentionFails)
   ASSERT_NE(squid_hijack_end, std::string::npos);
   const auto squid_hijack = squid_source.substr(squid_hijack_start,
                                                  squid_hijack_end - squid_hijack_start);
-  EXPECT_NE(squid_hijack.find("(mp-palace-squid-send-hit-request! proc msg)"),
-            std::string::npos);
+  const std::string squid_forward_with_local_fallback =
+      "(if (and attacker (nonzero? attacker) *target* (nonzero? *target*) (= attacker *target*))\n"
+      "      (mp-palace-squid-send-hit-request! proc msg)\n"
+      "      #t)";
+  EXPECT_NE(squid_hijack.find(squid_forward_with_local_fallback), std::string::npos);
 }
 
 TEST(Jak2GoalBridge, GungameStateHandlersPreserveEventReplies) {
