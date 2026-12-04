@@ -81,7 +81,7 @@
 
 (defun mp-event-enqueue-city-power! ((turret-id uint) (state uint) (source-pos vector))
   (let ((event (new 'stack-no-clear 'mp-city-power-event)))
-    (mp-event-enqueue! (mp-event-build-city-power! event turret-id state source-pos)))
+    (mp-event-enqueue-or-retain! (mp-event-build-city-power! event turret-id state source-pos)))
   (none))
 
 (defun mp-event-enqueue-player-gun-shot! ((event-type uint) (weapon-type uint) (shot-seq uint) (cam-angle-y float))
@@ -141,42 +141,42 @@
                                          (spawn-quat quaternion)
                                          (launch-dest vector))
   (let ((event (new 'stack-no-clear 'mp-widow-spydroid-event)))
-    (mp-event-enqueue! (mp-event-build-widow-spydroid! event
-                                                       spydroid-aid
-                                                       launch-slot
-                                                       spawn-trans
-                                                       spawn-quat
-                                                       launch-dest)))
+    (mp-event-enqueue-or-retain! (mp-event-build-widow-spydroid! event
+                                                                 spydroid-aid
+                                                                 launch-slot
+                                                                 spawn-trans
+                                                                 spawn-quat
+                                                                 launch-dest)))
   (none))
 
 (defun mp-event-enqueue-widow-bomb! ((launch-slot int) (launch-dest vector))
   (let ((event (new 'stack-no-clear 'mp-widow-bomb-event)))
-    (mp-event-enqueue! (mp-event-build-widow-bomb! event launch-slot launch-dest)))
+    (mp-event-enqueue-or-retain! (mp-event-build-widow-bomb! event launch-slot launch-dest)))
   (none))
 
 (defun mp-event-enqueue-widow-bomb-kick! ((slot int) (kick-from vector) (kick-dest vector) (kick-height float))
   (let ((event (new 'stack-no-clear 'mp-widow-bomb-kick-event)))
-    (mp-event-enqueue! (mp-event-build-widow-bomb-kick! event slot kick-from kick-dest kick-height)))
+    (mp-event-enqueue-or-retain! (mp-event-build-widow-bomb-kick! event slot kick-from kick-dest kick-height)))
   (none))
 
 (defun mp-event-enqueue-widow-bomb-fizzle! ((slot int) (deadline time-frame))
   (let ((event (new 'stack-no-clear 'mp-widow-bomb-fizzle-event)))
-    (mp-event-enqueue! (mp-event-build-widow-bomb-fizzle! event slot deadline)))
+    (mp-event-enqueue-or-retain! (mp-event-build-widow-bomb-fizzle! event slot deadline)))
   (none))
 
 (defun mp-event-enqueue-widow-bomb-hit! ((hit-amount int) (hit-position vector))
   (let ((event (new 'stack-no-clear 'mp-widow-bomb-hit-event)))
-    (mp-event-enqueue! (mp-event-build-widow-bomb-hit! event hit-amount hit-position)))
+    (mp-event-enqueue-or-retain! (mp-event-build-widow-bomb-hit! event hit-amount hit-position)))
   (none))
 
 (defun mp-event-enqueue-widow-catwalk-hit! ((catwalk-index int))
   (let ((event (new 'stack-no-clear 'mp-widow-catwalk-hit-event)))
-    (mp-event-enqueue! (mp-event-build-widow-catwalk-hit! event catwalk-index)))
+    (mp-event-enqueue-or-retain! (mp-event-build-widow-catwalk-hit! event catwalk-index)))
   (none))
 
 (defun mp-event-enqueue-mountain-resolution! ((resolution uint))
   (let ((event (new 'stack-no-clear 'mp-mountain-resolution-event)))
-    (mp-event-enqueue! (mp-event-build-mountain-resolution! event resolution)))
+    (mp-event-enqueue-or-retain! (mp-event-build-mountain-resolution! event resolution)))
   (none))
 
 (defun mp-event-enqueue-actor-attack! ((event-type uint) (details mp-ped-attack-event-data))
