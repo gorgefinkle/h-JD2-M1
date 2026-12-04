@@ -1,0 +1,49 @@
+{
+  "schemaVersion": "1.0.0",
+  "sourceName": "Gorgefinkle OpenGOAL Mods",
+  "lastUpdated": "2026-12-04T08:39:00Z",
+  "mods": {
+    "jak2-multiplayer": {
+      "displayName": "Jak II Multiplayer",
+      "description": "Online and LAN co-op multiplayer for Jak II on OpenGOAL. Designed around two players sharing the campaign as Jak and Daxter, with support for up to eight players. This is an early MVP; expect bugs, and multiplayer testing beyond Act I has not been thorough.",
+      "authors": [
+        "himstan",
+        "gorgefinkle"
+      ],
+      "tags": [
+        "multiplayer",
+        "co-op",
+        "beta"
+      ],
+      "supportedGames": [
+        "jak2"
+      ],
+      "websiteUrl": "https://github.com/gorgefinkle/h-JD2-M1",
+      "coverArtUrl": "https://raw.githubusercontent.com/gorgefinkle/h-JD2-M1/main/images/jad2mp-background.png",
+      "thumbnailArtUrl": "https://raw.githubusercontent.com/gorgefinkle/h-JD2-M1/main/images/jad2mp-thumbnail.png",
+      "versions": [
+        {
+          "version": "0.4.1",
+          "publishedDate": "2026-12-04T08:39:00Z",
+          "supportedGames": [
+            "jak2"
+          ],
+          "assets": {
+            "windows": "https://github.com/gorgefinkle/h-JD2-M1/releases/download/v0.4.1/windows-v0.4.1.zip",
+            "linux": null,
+            "macos": null
+          }
+        }
+      ],
+      "perGameConfig": {
+        "jak2": {
+          "displayName": "Jak II Multiplayer",
+          "description": "Online and LAN co-op multiplayer for Jak II via OpenGOAL.",
+          "coverArtUrl": "https://raw.githubusercontent.com/gorgefinkle/h-JD2-M1/main/images/jad2mp-background.png",
+          "thumbnailArtUrl": "https://raw.githubusercontent.com/gorgefinkle/h-JD2-M1/main/images/jad2mp-thumbnail.png"
+        }
+      }
+    }
+  },
+  "texturePacks": {}
+}
