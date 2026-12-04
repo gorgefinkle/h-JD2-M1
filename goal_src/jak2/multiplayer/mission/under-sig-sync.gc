@@ -12,7 +12,8 @@
       (set! (-> event payload row) row)
       (set! (-> event payload dir-x) dir-x)
       (set! (-> event payload dir-z) dir-z)
-      (mp-event-enqueue! event)))
+      ;; These puzzle actions change shared world state; retain them during queue backpressure.
+      (mp-event-enqueue-or-retain! event)))
   (none))
 
 (defun under-block-remote-message ((data under-block-event-data))
@@ -36,7 +37,8 @@
   (let ((event (new 'stack-no-clear 'under-sig-task-event)))
     (when (and (nonnull? event) (!= bit 2) (mp-event-prepare! event MP_EVENT_UNDER_SIG_TASK))
       (set! (-> event payload) (the uint8 bit))
-      (mp-event-enqueue! event)))
+      ;; These puzzle actions change shared world state; retain them during queue backpressure.
+      (mp-event-enqueue-or-retain! event)))
   (none))
 
 (defun receive-under-sig-task! ((event under-sig-task-event))

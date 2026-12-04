@@ -592,6 +592,22 @@ TEST(Jak2GoalSource, HoverBattleOwnershipEventsUseRetainedQueue) {
   EXPECT_EQ(producer.find("(mp-event-enqueue! event)"), std::string::npos);
 }
 
+TEST(Jak2GoalSource, UnderSigPuzzleEventsUseRetainedQueue) {
+  const auto source = file_util::read_text_file(
+      fs::path(MP_SOURCE_ROOT) / "goal_src/jak2/multiplayer/mission/under-sig-sync.gc");
+  const auto check_producer = [&](const std::string& declaration) {
+    const auto start = source.find(declaration);
+    ASSERT_NE(start, std::string::npos);
+    const auto end = source.find("\n(defun ", start + 1);
+    ASSERT_NE(end, std::string::npos);
+    const auto producer = source.substr(start, end - start);
+    EXPECT_NE(producer.find("(mp-event-enqueue-or-retain! event)"), std::string::npos);
+    EXPECT_EQ(producer.find("(mp-event-enqueue! event)"), std::string::npos);
+  };
+  check_producer("(defun send-under-block!");
+  check_producer("(defun send-under-sig-task!");
+}
+
 TEST(Jak2GoalBridge, GungameStateHandlersPreserveEventReplies) {
   ASSERT_TRUE(file_util::setup_project_path(fs::path(MP_SOURCE_ROOT), true));
   goos::Interpreter interpreter;
