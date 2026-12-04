@@ -46,6 +46,7 @@ struct ServerGate {
   PlayerSlot player_slot = kInvalidPlayerSlot;
   PlayerSlot host_player_slot = 0;
   uint8_t player_capacity = 0;
+  uint32_t lifecycle_generation = 0;
   std::string required_identity;
 };
 
@@ -83,7 +84,10 @@ bool control_allowed_from(ControlKind kind, SessionRole sender);
 struct ControlMessage {
   ControlKind kind = ControlKind::PROFILE;
   PlayerProfile profile;
+  uint32_t profile_generation = 0;
+  uint32_t lifecycle_generation = 0;
   std::vector<PlayerProfile> roster;
+  std::vector<uint32_t> roster_generations;
   std::vector<uint16_t> player_pings;
   PlayerSlot player_slot = kInvalidPlayerSlot;
   PlayerCharacter character = PlayerCharacter::UNKNOWN;
@@ -95,8 +99,16 @@ struct ControlMessage {
 
 struct GameplayEnvelope {
   uint8_t message_id = 0;
+  uint32_t lifecycle_generation = 0;
   uint32_t sequence = 0;
   std::span<const uint8_t> payload;
+};
+
+struct PlayerLifecycleEnvelope {
+  PlayerSlot player_slot = kInvalidPlayerSlot;
+  uint32_t generation = 0;
+  bool active = false;
+  PlayerDepartureReason reason = PlayerDepartureReason::LEFT;
 };
 
 struct BootstrapEnvelope {
@@ -111,9 +123,13 @@ bool decode_control_message(std::span<const uint8_t> bytes,
                             uint8_t maximum_players,
                             ControlMessage& message);
 std::vector<uint8_t> encode_gameplay_envelope(uint8_t message_id,
+                                              uint32_t lifecycle_generation,
                                               uint32_t sequence,
                                               std::span<const uint8_t> payload);
 bool decode_gameplay_envelope(std::span<const uint8_t> bytes, GameplayEnvelope& envelope);
+std::vector<uint8_t> encode_player_lifecycle_envelope(const PlayerLifecycleEnvelope& envelope);
+bool decode_player_lifecycle_envelope(std::span<const uint8_t> bytes,
+                                      PlayerLifecycleEnvelope& envelope);
 std::vector<uint8_t> encode_bootstrap_envelope(uint32_t generation,
                                                std::span<const uint8_t> payload);
 bool decode_bootstrap_envelope(std::span<const uint8_t> bytes, BootstrapEnvelope& envelope);

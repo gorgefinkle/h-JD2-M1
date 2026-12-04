@@ -1,0 +1,36 @@
+name: Multiplayer Audit
+
+on:
+  push:
+    branches:
+      - "audit/**"
+    paths:
+      - "common/**"
+      - "game/**"
+      - "goal_src/**"
+      - "test/**"
+      - "third-party/**"
+      - "cmake/**"
+      - "CMakeLists.txt"
+      - "CMakePresets.json"
+      - "tools/run_multiplayer_tests.py"
+      - ".github/workflows/linux-build-gcc.yaml"
+      - ".github/workflows/windows-build-clang.yaml"
+      - ".github/workflows/multiplayer-audit.yaml"
+
+permissions:
+  contents: read
+
+jobs:
+  linux-gcc:
+    uses: ./.github/workflows/linux-build-gcc.yaml
+    with:
+      cmakePreset: "Release-linux-gcc"
+      cachePrefix: "multiplayer-audit-gcc12"
+
+  windows-clang:
+    uses: ./.github/workflows/windows-build-clang.yaml
+    with:
+      cmakePreset: "Release-windows-clang-static"
+      cachePrefix: "multiplayer-audit"
+      uploadArtifacts: true

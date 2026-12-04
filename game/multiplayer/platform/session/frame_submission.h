@@ -13,7 +13,7 @@ enum class FrameSendResult : uint8_t {
 template <typename Send, typename Close>
 FrameSendResult submit_frame(std::span<const ConnectionId> recipients,
                              std::span<const uint8_t> frame,
-                             const FrameKind kind,
+                             [[maybe_unused]] const FrameKind kind,
                              TransportLane lane,
                              Send send,
                              Close close) {
@@ -23,7 +23,9 @@ FrameSendResult submit_frame(std::span<const ConnectionId> recipients,
   for (const auto connection : recipients) {
     if (send(connection, frame, lane)) {
       queued = true;
-    } else if (kind == FrameKind::GAMEPLAY && lane == TransportLane::GAMEPLAY_RELIABLE) {
+    } else if (lane == TransportLane::CONTROL_RELIABLE ||
+               lane == TransportLane::GAMEPLAY_RELIABLE) {
+      // Never leave a connected recipient running with missing reliable state.
       close(connection);
     }
   }

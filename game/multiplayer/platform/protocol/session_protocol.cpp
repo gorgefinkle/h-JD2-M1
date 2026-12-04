@@ -182,23 +182,33 @@ std::vector<uint8_t> encode_control_message(const ControlMessage& message,
       out.insert(out.end(), message.chat_text.begin(), message.chat_text.end());
       break;
     case ControlKind::PROFILE:
-      if (!encode_profile(out, message.profile, maximum_extension_bytes))
+      if (message.profile_generation == 0 ||
+          !encode_profile(out, message.profile, maximum_extension_bytes))
         return {};
+      write_u32(out, message.profile_generation);
       break;
     case ControlKind::ROSTER:
-      if (message.roster.size() > (std::numeric_limits<uint8_t>::max)())
+      if (message.roster_generations.size() < 2 ||
+          message.roster_generations.size() > (std::numeric_limits<uint8_t>::max)() ||
+          message.roster.size() > (std::numeric_limits<uint8_t>::max)())
         return {};
+      out.push_back(static_cast<uint8_t>(message.roster_generations.size()));
+      for (const auto generation : message.roster_generations)
+        write_u32(out, generation);
       out.push_back(static_cast<uint8_t>(message.roster.size()));
       for (const auto& profile : message.roster) {
-        if (!encode_profile(out, profile, maximum_extension_bytes))
+        if (profile.player_slot >= message.roster_generations.size() ||
+            message.roster_generations[profile.player_slot] == 0 ||
+            !encode_profile(out, profile, maximum_extension_bytes))
           return {};
       }
       break;
     case ControlKind::DEPARTURE:
-      if (message.player_slot == kInvalidPlayerSlot ||
+      if (message.player_slot == kInvalidPlayerSlot || message.lifecycle_generation == 0 ||
           message.reason > static_cast<uint8_t>(PlayerDepartureReason::KICKED))
         return {};
       out.push_back(message.player_slot);
+      write_u32(out, message.lifecycle_generation);
       out.push_back(message.reason);
       break;
     case ControlKind::PLAYER_PINGS:
@@ -254,16 +264,26 @@ bool decode_control_message(const std::span<const uint8_t> bytes,
       break;
     }
     case ControlKind::PROFILE:
-      if (!decode_profile(bytes, cursor, maximum_extension_bytes, maximum_players, message.profile))
+      if (!decode_profile(bytes, cursor, maximum_extension_bytes, maximum_players, message.profile) ||
+          !read_u32(bytes, cursor, message.profile_generation) || message.profile_generation == 0)
         return false;
       break;
     case ControlKind::ROSTER: {
+      uint8_t generation_count = 0;
+      if (!read_u8(bytes, cursor, generation_count) || generation_count != maximum_players)
+        return false;
+      message.roster_generations.resize(generation_count);
+      for (auto& generation : message.roster_generations) {
+        if (!read_u32(bytes, cursor, generation))
+          return false;
+      }
       uint8_t count = 0;
       if (!read_u8(bytes, cursor, count) || count > maximum_players)
         return false;
       message.roster.resize(count);
       for (auto& profile : message.roster) {
-        if (!decode_profile(bytes, cursor, maximum_extension_bytes, maximum_players, profile))
+        if (!decode_profile(bytes, cursor, maximum_extension_bytes, maximum_players, profile) ||
+            message.roster_generations[profile.player_slot] == 0)
           return false;
       }
       break;
@@ -280,8 +300,10 @@ bool decode_control_message(const std::span<const uint8_t> bytes,
       break;
     }
     case ControlKind::DEPARTURE:
-      if (!read_u8(bytes, cursor, message.player_slot) || !read_u8(bytes, cursor, message.reason) ||
-          message.player_slot >= maximum_players ||
+      if (!read_u8(bytes, cursor, message.player_slot) ||
+          !read_u32(bytes, cursor, message.lifecycle_generation) ||
+          !read_u8(bytes, cursor, message.reason) || message.player_slot >= maximum_players ||
+          message.lifecycle_generation == 0 ||
           message.reason > static_cast<uint8_t>(PlayerDepartureReason::KICKED))
         return false;
       break;
@@ -321,26 +343,61 @@ bool decode_control_message(const std::span<const uint8_t> bytes,
 }
 
 std::vector<uint8_t> encode_gameplay_envelope(const uint8_t message_id,
+                                              const uint32_t lifecycle_generation,
                                               const uint32_t sequence,
                                               const std::span<const uint8_t> payload) {
-  if (sequence == 0)
+  if (lifecycle_generation == 0 || sequence == 0)
     return {};
   std::vector<uint8_t> out;
-  out.reserve(5 + payload.size());
+  out.reserve(9 + payload.size());
   out.push_back(message_id);
+  write_u32(out, lifecycle_generation);
   write_u32(out, sequence);
   out.insert(out.end(), payload.begin(), payload.end());
   return out;
 }
 
 bool decode_gameplay_envelope(const std::span<const uint8_t> bytes, GameplayEnvelope& envelope) {
-  if (bytes.size() < 5)
+  if (bytes.size() < 9)
     return false;
   size_t cursor = 0;
-  if (!read_u8(bytes, cursor, envelope.message_id) || !read_u32(bytes, cursor, envelope.sequence) ||
+  if (!read_u8(bytes, cursor, envelope.message_id) ||
+      !read_u32(bytes, cursor, envelope.lifecycle_generation) ||
+      !read_u32(bytes, cursor, envelope.sequence) || envelope.lifecycle_generation == 0 ||
       envelope.sequence == 0)
     return false;
   envelope.payload = bytes.subspan(cursor);
+  return true;
+}
+
+std::vector<uint8_t> encode_player_lifecycle_envelope(const PlayerLifecycleEnvelope& envelope) {
+  if (envelope.player_slot == kInvalidPlayerSlot || envelope.generation == 0 ||
+      static_cast<uint8_t>(envelope.reason) > static_cast<uint8_t>(PlayerDepartureReason::KICKED))
+    return {};
+  std::vector<uint8_t> out;
+  out.reserve(7);
+  out.push_back(envelope.player_slot);
+  write_u32(out, envelope.generation);
+  out.push_back(envelope.active ? 1 : 0);
+  out.push_back(static_cast<uint8_t>(envelope.reason));
+  return out;
+}
+
+bool decode_player_lifecycle_envelope(const std::span<const uint8_t> bytes,
+                                      PlayerLifecycleEnvelope& envelope) {
+  if (bytes.size() != 7)
+    return false;
+  size_t cursor = 0;
+  uint8_t active = 0;
+  uint8_t reason = 0;
+  if (!read_u8(bytes, cursor, envelope.player_slot) ||
+      !read_u32(bytes, cursor, envelope.generation) || !read_u8(bytes, cursor, active) ||
+      !read_u8(bytes, cursor, reason) || envelope.player_slot == kInvalidPlayerSlot ||
+      envelope.generation == 0 || active > 1 ||
+      reason > static_cast<uint8_t>(PlayerDepartureReason::KICKED))
+    return false;
+  envelope.active = active != 0;
+  envelope.reason = static_cast<PlayerDepartureReason>(reason);
   return true;
 }
 
@@ -386,12 +443,14 @@ bool decode_client_gate(const std::span<const uint8_t> bytes, ClientGate& gate) 
 std::vector<uint8_t> encode_server_gate(const ServerGate& gate) {
   std::vector<uint8_t> out(kGateMagic.begin(), kGateMagic.end());
   if (gate.accepted) {
-    if (gate.player_slot == kInvalidPlayerSlot || gate.player_capacity < 2)
+    if (gate.player_slot == kInvalidPlayerSlot || gate.player_capacity < 2 ||
+        gate.lifecycle_generation == 0)
       return {};
     out.push_back(kAcceptedGateKind);
     out.push_back(gate.player_slot);
     out.push_back(gate.host_player_slot);
     out.push_back(gate.player_capacity);
+    write_u32(out, gate.lifecycle_generation);
   } else {
     if (gate.rejection == RejectionReason::NONE)
       return {};
@@ -409,8 +468,10 @@ bool decode_server_gate(const std::span<const uint8_t> bytes, ServerGate& gate) 
   if (read_gate_header(bytes, kAcceptedGateKind, cursor)) {
     if (!read_u8(bytes, cursor, gate.player_slot) ||
         !read_u8(bytes, cursor, gate.host_player_slot) ||
-        !read_u8(bytes, cursor, gate.player_capacity) || cursor != bytes.size() ||
-        gate.player_slot == kInvalidPlayerSlot || gate.player_capacity < 2)
+        !read_u8(bytes, cursor, gate.player_capacity) ||
+        !read_u32(bytes, cursor, gate.lifecycle_generation) || cursor != bytes.size() ||
+        gate.player_slot == kInvalidPlayerSlot || gate.player_capacity < 2 ||
+        gate.lifecycle_generation == 0)
       return false;
     gate.accepted = true;
     return true;

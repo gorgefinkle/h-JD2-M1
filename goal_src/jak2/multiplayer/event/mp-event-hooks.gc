@@ -124,9 +124,10 @@
   (when (or (not *mp-pole-grab-latched?*) (!= *mp-last-pole-grab-handle* pole-handle))
     (let ((pole-proc (handle->process pole-handle)))
       (when (and pole-proc (nonzero? pole-proc) (-> pole-proc entity) (nonzero? (-> pole-proc entity)))
-        (mp-event-enqueue-aid! MP_EVENT_POLE_GRAB (-> pole-proc entity aid))
-        (set! *mp-last-pole-grab-handle* pole-handle)
-        (set! *mp-pole-grab-latched?* #t))))
+        (when (mp-event-enqueue-aid! MP_EVENT_POLE_GRAB (-> pole-proc entity aid))
+          ;; Keep the hook retryable until the queue accepts this one-shot event.
+          (set! *mp-last-pole-grab-handle* pole-handle)
+          (set! *mp-pole-grab-latched?* #t)))))
   (none))
 
 (defun mp-clear-pole-grab-event-latch ((pole-handle handle))
@@ -163,7 +164,9 @@
                          (-> scene-obj load-point-obj)
                          (nonzero? (-> scene-obj load-point-obj)))
                 (set! load-continue (the-as string (-> scene-obj load-point-obj))))))
-          (mp-event-enqueue-scene! event-type name load-continue))
-        (when (and (= event-type MP_EVENT_SCENE_START) (not (mp-mountain-resolution-scene? name)))
-          (mp-scene-coordinator-note-start-broadcast! name)))))
+          (let ((enqueued? (mp-event-enqueue-scene! event-type name load-continue)))
+            (when (and enqueued?
+                       (= event-type MP_EVENT_SCENE_START)
+                       (not (mp-mountain-resolution-scene? name)))
+              (mp-scene-coordinator-note-start-broadcast! name)))))))
   (none))

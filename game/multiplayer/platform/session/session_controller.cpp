@@ -27,7 +27,7 @@ constexpr uint8_t kRejectionsPerWindow = 5;
 constexpr int kInvalidProtocolReason = 4;
 constexpr uint64_t kControlBudgetRefillMs = 100;
 constexpr uint64_t kPlayerPingPublishMs = 1000;
-constexpr int kGameplaySendFailureReason = 2005;
+constexpr int kReliableSendFailureReason = 2005;
 constexpr int kSessionCloseReasonBase = 1000;
 constexpr int kSessionCloseReasonMaximum = kSessionCloseReasonBase + 255;
 
@@ -167,6 +167,12 @@ bool SessionController::host(const ControllerHostConfig& config) {
   snapshot_.state.player_limit = config.player_limit;
   profiles_.assign(config.player_limit, {});
   profiles_[0] = local_profile_;
+  lifecycle_states_ = {};
+  announced_lifecycle_generations_ = {};
+  profile_generations_ = {};
+  lifecycle_states_[0] = {.generation = 1, .active = true};
+  announced_lifecycle_generations_[0] = 1;
+  profile_generations_[0] = 1;
   adapter_.session_started(snapshot_.state);
   adapter_session_active_ = true;
   adapter_.player_profile_changed(local_profile_);
@@ -213,6 +219,9 @@ void SessionController::disconnect(const int reason) {
   pressure_.reset();
   registry_.reset();
   outbound_sequences_ = {};
+  lifecycle_states_ = {};
+  announced_lifecycle_generations_ = {};
+  profile_generations_ = {};
   profiles_.assign(adapter_.descriptor().maximum_players, {});
   local_profile_ = {};
   pending_gates_.clear();
@@ -379,12 +388,18 @@ void SessionController::handle_pending_message(const TransportEvent& event) {
       return reject(event.connection_id, RejectionReason::HOST_FULL);
     session->remote_address = pending.remote_address;
     session->steam_id = pending.steam_id;
+    auto& lifecycle = lifecycle_states_[next];
+    advance_nonzero_sequence(lifecycle.generation);
+    lifecycle.active = false;
+    announced_lifecycle_generations_[next] = lifecycle.generation;
+    profile_generations_[next] = 0;
     pending_gates_.erase(event.connection_id);
     lg::debug("[MP-Session] Accepted connection {} as player {}.", event.connection_id, next);
     const auto response = encode_server_gate({.accepted = true,
                                               .player_slot = next,
                                               .host_player_slot = 0,
-                                              .player_capacity = snapshot_.state.player_limit});
+                                              .player_capacity = snapshot_.state.player_limit,
+                                              .lifecycle_generation = lifecycle_states_[next].generation});
     if (!transport_.send(event.connection_id, response, TransportLane::CONTROL_RELIABLE)) {
       host_departure(event.connection_id, kInvalidProtocolReason);
       transport_.close_connection(event.connection_id, kInvalidProtocolReason,
@@ -407,7 +422,7 @@ void SessionController::handle_pending_message(const TransportEvent& event) {
   }
   if (gate.player_slot == gate.host_player_slot || gate.host_player_slot != 0 ||
       gate.player_slot >= gate.player_capacity || gate.player_capacity < 2 ||
-      !registry_.configure(gate.player_capacity) ||
+      gate.lifecycle_generation == 0 || !registry_.configure(gate.player_capacity) ||
       !registry_.bind(event.connection_id, gate.host_player_slot, PlayerCharacter::UNKNOWN)) {
     transport_.close_connection(event.connection_id, kInvalidProtocolReason,
                                 "invalid player assignment");
@@ -418,6 +433,11 @@ void SessionController::handle_pending_message(const TransportEvent& event) {
   snapshot_.state.host_player_slot = gate.host_player_slot;
   snapshot_.state.player_limit = gate.player_capacity;
   profiles_.assign(gate.player_capacity, {});
+  lifecycle_states_ = {};
+  announced_lifecycle_generations_ = {};
+  profile_generations_ = {};
+  lifecycle_states_[gate.player_slot] = {.generation = gate.lifecycle_generation, .active = false};
+  announced_lifecycle_generations_[gate.player_slot] = gate.lifecycle_generation;
   local_profile_.player_slot = gate.player_slot;
   if (!validate_profile(local_profile_, gate.player_slot)) {
     transport_.close_connection(event.connection_id, kInvalidProtocolReason,
@@ -442,10 +462,18 @@ void SessionController::host_departure(const ConnectionId connection,
   if (id >= profiles_.size())
     return;
   profiles_[id] = {};
+  profile_generations_[id] = 0;
+  // Retire the old occupant at a new generation so any queued ACTIVE barrier
+  // for the previous occupant is stale, even across the reliable-lane boundary.
+  advance_nonzero_sequence(lifecycle_states_[id].generation);
+  lifecycle_states_[id].active = false;
+  announced_lifecycle_generations_[id] = lifecycle_states_[id].generation;
   registry_.release_connection(connection);
   lg::debug("[MP-Session] Player {} (connection {}) departed with reason {}.", id, connection,
             reason);
+  send_lifecycle(id, Audience::everyone(), departure);
   send_control({.kind = ControlKind::DEPARTURE,
+                .lifecycle_generation = lifecycle_states_[id].generation,
                 .player_slot = id,
                 .reason = static_cast<uint8_t>(departure)},
                Audience::everyone());
@@ -471,9 +499,13 @@ void SessionController::handle_admitted_message(const TransportEvent& event) {
                    frame.payload, last_pump_ms_);
   } else if (frame.kind == FrameKind::BOOTSTRAP) {
     handle_bootstrap(event.connection_id, frame.origin, event.delivery, frame.payload);
-  } else {
+  } else if (frame.kind == FrameKind::LIFECYCLE) {
+    handle_lifecycle(event.connection_id, frame.origin, event.delivery, event.lane, frame.payload);
+  } else if (frame.kind == FrameKind::GAMEPLAY) {
     handle_gameplay(event.connection_id, player->player_slot, frame.origin, event.delivery,
                     event.lane, frame.payload);
+  } else {
+    transport_.close_connection(event.connection_id, kInvalidProtocolReason, "unknown frame kind");
   }
 }
 
@@ -537,7 +569,9 @@ void SessionController::handle_host_control(const ConnectionId connection,
     return;
   auto& profile = profiles_[player_slot];
   if (message.kind == ControlKind::PROFILE) {
-    if (!validate_profile(message.profile, player_slot)) {
+    if (message.profile_generation == 0 ||
+        message.profile_generation != lifecycle_states_[player_slot].generation ||
+        !validate_profile(message.profile, player_slot)) {
       transport_.close_connection(connection, kInvalidProtocolReason, "invalid player profile");
       return;
     }
@@ -553,10 +587,16 @@ void SessionController::handle_host_control(const ConnectionId connection,
     session->character = profile.character;
     session->profile = profile;
     session->identity_ready = true;
+    profile_generations_[player_slot] = message.profile_generation;
     lg::debug("[MP-Session] Player {} profile accepted; gameplay and bootstrap are ready.",
               player_slot);
-    if (first_profile)
+    if (first_profile) {
+      lifecycle_states_[player_slot].active = true;
+      announced_lifecycle_generations_[player_slot] = lifecycle_states_[player_slot].generation;
+      send_lifecycle(player_slot, Audience::everyone());
+      publish_lifecycle_snapshot(connection, player_slot);
       publish_roster(connection);
+    }
     broadcast_profile(profile);
     adapter_.player_profile_changed(profile);
     if (first_profile && snapshot_.countdown_active &&
@@ -606,21 +646,44 @@ void SessionController::handle_client_control(const ConnectionId connection,
     return;
   }
   if (message.kind == ControlKind::PROFILE) {
-    if (message.profile.player_slot >= profiles_.size() ||
-        !validate_profile(message.profile, message.profile.player_slot)) {
+    const auto slot = message.profile.player_slot;
+    if (slot >= profiles_.size() || message.profile_generation == 0 ||
+        !validate_profile(message.profile, slot)) {
       transport_.close_connection(connection, kInvalidProtocolReason, "invalid player profile");
       return;
     }
-    const bool changed = profiles_[message.profile.player_slot] != message.profile;
-    profiles_[message.profile.player_slot] = message.profile;
+    const auto confirmed_generation = lifecycle_states_[slot].generation;
+    if ((confirmed_generation != 0 && message.profile_generation != confirmed_generation &&
+         !sequence_is_newer(message.profile_generation, confirmed_generation)) ||
+        (announced_lifecycle_generations_[slot] != 0 &&
+         message.profile_generation != announced_lifecycle_generations_[slot] &&
+         !sequence_is_newer(message.profile_generation, announced_lifecycle_generations_[slot])) ||
+        (profile_generations_[slot] != 0 && message.profile_generation != profile_generations_[slot] &&
+         !sequence_is_newer(message.profile_generation, profile_generations_[slot])))
+      return;
+    const bool changed = profiles_[slot] != message.profile ||
+                         profile_generations_[slot] != message.profile_generation;
+    profiles_[slot] = message.profile;
+    profile_generations_[slot] = message.profile_generation;
+    if (announced_lifecycle_generations_[slot] == 0 ||
+        sequence_is_newer(message.profile_generation, announced_lifecycle_generations_[slot]))
+      announced_lifecycle_generations_[slot] = message.profile_generation;
     if (changed)
-      adapter_.player_profile_changed(message.profile);
+      apply_client_profile_if_ready(slot);
   } else if (message.kind == ControlKind::ROSTER) {
+    if (message.roster_generations.size() != profiles_.size()) {
+      transport_.close_connection(connection, kInvalidProtocolReason, "invalid roster lifecycle table");
+      return;
+    }
+    const auto previous_profiles = profiles_;
+    const auto previous_profile_generations = profile_generations_;
     std::vector<PlayerProfile> roster(profiles_.size());
+    std::vector<uint32_t> roster_profile_generations(profiles_.size(), 0);
     std::vector<bool> seen(profiles_.size(), false);
     for (auto profile : message.roster) {
-      if (profile.player_slot >= roster.size() || seen[profile.player_slot] ||
-          !validate_profile(profile, profile.player_slot) ||
+      const auto slot = profile.player_slot;
+      if (slot >= roster.size() || seen[slot] || message.roster_generations[slot] == 0 ||
+          !validate_profile(profile, slot) ||
           std::ranges::any_of(roster, [&](const auto& existing) {
             return existing.player_slot != kInvalidPlayerSlot &&
                    existing.player_id == profile.player_id;
@@ -628,17 +691,25 @@ void SessionController::handle_client_control(const ConnectionId connection,
         transport_.close_connection(connection, kInvalidProtocolReason, "invalid player roster");
         return;
       }
-      seen[profile.player_slot] = true;
-      roster[profile.player_slot] = std::move(profile);
+      seen[slot] = true;
+      roster_profile_generations[slot] = message.roster_generations[slot];
+      roster[slot] = std::move(profile);
     }
-    const auto previous = std::move(profiles_);
+    for (PlayerSlot slot = 0; slot < message.roster_generations.size(); ++slot) {
+      const auto generation = message.roster_generations[slot];
+      if (generation != 0 &&
+          (announced_lifecycle_generations_[slot] == 0 ||
+           sequence_is_newer(generation, announced_lifecycle_generations_[slot])))
+        announced_lifecycle_generations_[slot] = generation;
+    }
     profiles_ = std::move(roster);
-    for (const auto& profile : profiles_) {
-      if (profile.player_slot == kInvalidPlayerSlot)
-        continue;
-      if (profile.player_slot >= previous.size() || previous[profile.player_slot] != profile) {
-        adapter_.player_profile_changed(profile);
-      }
+    profile_generations_ = {};
+    for (PlayerSlot slot = 0; slot < profiles_.size(); ++slot) {
+      profile_generations_[slot] = roster_profile_generations[slot];
+      if (profiles_[slot].player_slot != kInvalidPlayerSlot &&
+          (previous_profiles[slot] != profiles_[slot] ||
+           previous_profile_generations[slot] != profile_generations_[slot]))
+        apply_client_profile_if_ready(slot);
     }
   } else if (message.kind == ControlKind::PLAYER_PINGS) {
     if (message.player_pings[snapshot_.state.host_player_slot] != 0) {
@@ -652,11 +723,35 @@ void SessionController::handle_client_control(const ConnectionId connection,
       transport_.close_connection(connection, kInvalidProtocolReason, "invalid player departure");
       return;
     }
-    profiles_[message.player_slot] = {};
-    if (message.player_slot < snapshot_.player_pings.size())
-      snapshot_.player_pings[message.player_slot] = kUnknownPlayerPing;
-    adapter_.player_departed(message.player_slot,
-                             static_cast<PlayerDepartureReason>(message.reason));
+    const auto slot = message.player_slot;
+    const auto announced_generation = announced_lifecycle_generations_[slot];
+    if (announced_generation != 0 && message.lifecycle_generation != announced_generation &&
+        !sequence_is_newer(message.lifecycle_generation, announced_generation))
+      return;
+    auto& lifecycle = lifecycle_states_[slot];
+    const auto previous_lifecycle = lifecycle;
+    const auto lifecycle_result =
+        apply_player_lifecycle_update(lifecycle, message.lifecycle_generation, false);
+    if (lifecycle_result == LifecycleUpdateResult::INVALID) {
+      transport_.close_connection(connection, kInvalidProtocolReason,
+                                  "invalid departure lifecycle generation");
+      return;
+    }
+    if (lifecycle_result == LifecycleUpdateResult::STALE)
+      return;
+    if (announced_generation == 0 ||
+        sequence_is_newer(message.lifecycle_generation, announced_generation))
+      announced_lifecycle_generations_[slot] = message.lifecycle_generation;
+    if (lifecycle_result == LifecycleUpdateResult::APPLIED && previous_lifecycle.active)
+      adapter_.player_departed(slot, static_cast<PlayerDepartureReason>(message.reason));
+    const auto profile_generation = profile_generations_[slot];
+    if (profile_generation == 0 || profile_generation == message.lifecycle_generation ||
+        !sequence_is_newer(profile_generation, message.lifecycle_generation)) {
+      profiles_[slot] = {};
+      profile_generations_[slot] = 0;
+    }
+    if (slot < snapshot_.player_pings.size())
+      snapshot_.player_pings[slot] = kUnknownPlayerPing;
     clear_countdown();
   } else if (message.kind == ControlKind::START_COUNTDOWN) {
     snapshot_.countdown_active = true;
@@ -675,6 +770,94 @@ void SessionController::handle_client_control(const ConnectionId connection,
   }
 }
 
+void SessionController::handle_lifecycle(const ConnectionId connection,
+                                           const PlayerSlot origin,
+                                           const Delivery delivery,
+                                           const TransportLane lane,
+                                           const std::span<const uint8_t> payload) {
+  if (snapshot_.state.role != SessionRole::CLIENT ||
+      connection != transport_.host_connection_id() || origin != snapshot_.state.host_player_slot ||
+      delivery != Delivery::RELIABLE_ORDERED || lane != TransportLane::GAMEPLAY_RELIABLE) {
+    transport_.close_connection(connection, kInvalidProtocolReason, "unauthorized lifecycle barrier");
+    return;
+  }
+  PlayerLifecycleEnvelope envelope;
+  if (!decode_player_lifecycle_envelope(payload, envelope) ||
+      envelope.player_slot >= snapshot_.state.player_limit) {
+    transport_.close_connection(connection, kInvalidProtocolReason, "invalid lifecycle barrier");
+    return;
+  }
+  auto& state = lifecycle_states_[envelope.player_slot];
+  const auto previous = state;
+  const auto result =
+      apply_player_lifecycle_update(state, envelope.generation, envelope.active);
+  if (result == LifecycleUpdateResult::STALE || result == LifecycleUpdateResult::UNCHANGED)
+    return;
+  if (announced_lifecycle_generations_[envelope.player_slot] == 0 ||
+      sequence_is_newer(envelope.generation,
+                        announced_lifecycle_generations_[envelope.player_slot]))
+    announced_lifecycle_generations_[envelope.player_slot] = envelope.generation;
+  if (result == LifecycleUpdateResult::INVALID) {
+    transport_.close_connection(connection, kInvalidProtocolReason, "invalid lifecycle generation");
+    return;
+  }
+  if (previous.active &&
+      (previous.generation != envelope.generation || !envelope.active)) {
+    adapter_.player_departed(envelope.player_slot, envelope.reason);
+  }
+  if (!envelope.active) {
+    const auto profile_generation = profile_generations_[envelope.player_slot];
+    // An inactive snapshot can cross the CONTROL_RELIABLE lane after the
+    // matching profile has already arrived. Preserve a profile from the same
+    // generation; only a strictly newer retirement generation invalidates it.
+    // Host departure advances the generation before publishing its inactive
+    // barrier, so genuinely retired profiles are still cleared here.
+    if (profile_generation != 0 &&
+        sequence_is_newer(envelope.generation, profile_generation)) {
+      profiles_[envelope.player_slot] = {};
+      profile_generations_[envelope.player_slot] = 0;
+    }
+    return;
+  }
+  apply_client_profile_if_ready(envelope.player_slot);
+}
+
+void SessionController::send_lifecycle(const PlayerSlot player_slot,
+                                       const Audience& audience,
+                                       const PlayerDepartureReason reason) {
+  if (snapshot_.state.role != SessionRole::HOST ||
+      player_slot >= snapshot_.state.player_limit ||
+      lifecycle_states_[player_slot].generation == 0)
+    return;
+  const auto bytes = encode_player_lifecycle_envelope({
+      .player_slot = player_slot,
+      .generation = lifecycle_states_[player_slot].generation,
+      .active = lifecycle_states_[player_slot].active,
+      .reason = reason});
+  if (!bytes.empty())
+    send_frame(FrameKind::LIFECYCLE, audience, snapshot_.state.local_player_slot, bytes,
+               TransportLane::GAMEPLAY_RELIABLE);
+}
+
+void SessionController::publish_lifecycle_snapshot(const ConnectionId connection,
+                                                    const PlayerSlot already_sent) {
+  if (snapshot_.state.role != SessionRole::HOST)
+    return;
+  for (PlayerSlot slot = 0; slot < snapshot_.state.player_limit; ++slot) {
+    if (slot == already_sent || lifecycle_states_[slot].generation == 0)
+      continue;
+    send_lifecycle(slot, Audience::one(connection));
+  }
+}
+
+void SessionController::apply_client_profile_if_ready(const PlayerSlot player_slot) {
+  if (player_slot >= profiles_.size() ||
+      profiles_[player_slot].player_slot == kInvalidPlayerSlot ||
+      !player_lifecycle_matches(lifecycle_states_[player_slot], profile_generations_[player_slot]))
+    return;
+  adapter_.player_profile_changed(profiles_[player_slot]);
+}
+
 void SessionController::handle_gameplay(const ConnectionId connection,
                                         const PlayerSlot player_slot,
                                         const PlayerSlot origin,
@@ -688,6 +871,10 @@ void SessionController::handle_gameplay(const ConnectionId connection,
     transport_.close_connection(connection, kInvalidProtocolReason, "invalid gameplay envelope");
     return;
   }
+  if (!player_lifecycle_matches(lifecycle_states_[origin], envelope.lifecycle_generation) ||
+      (announced_lifecycle_generations_[origin] != 0 &&
+       envelope.lifecycle_generation != announced_lifecycle_generations_[origin]))
+    return;
   const auto* policy = find_message_policy(adapter_.packets().policies(), envelope.message_id);
   if (!policy || envelope.payload.size() > policy->maximum_payload_bytes ||
       !can_receive_message(*policy, snapshot_.state.role) || policy->delivery != delivery ||
@@ -725,8 +912,8 @@ void SessionController::handle_gameplay(const ConnectionId connection,
   if (disposition == PayloadDisposition::CONSUME_AND_RELAY &&
       snapshot_.state.role == SessionRole::HOST &&
       canonical_payload.size() <= policy->maximum_payload_bytes) {
-    const auto bytes =
-        encode_gameplay_envelope(envelope.message_id, envelope.sequence, canonical_payload);
+    const auto bytes = encode_gameplay_envelope(envelope.message_id, envelope.lifecycle_generation,
+                                                envelope.sequence, canonical_payload);
     if (!relay_recipients) {
       send_frame(FrameKind::GAMEPLAY, Audience::everyone_except_origin(), origin, bytes,
                  gameplay_lane(*policy));
@@ -785,11 +972,14 @@ std::optional<uint32_t> SessionController::send_gameplay(const uint8_t message_i
   if (!gameplay_active(snapshot_.state.status) || !policy ||
       !can_send_message(*policy, snapshot_.state.role) ||
       payload.size() > policy->maximum_payload_bytes ||
-      snapshot_.state.local_player_slot == kInvalidPlayerSlot)
+      snapshot_.state.local_player_slot == kInvalidPlayerSlot ||
+      !player_lifecycle_matches(lifecycle_states_[snapshot_.state.local_player_slot],
+                                lifecycle_states_[snapshot_.state.local_player_slot].generation))
     return std::nullopt;
   auto& sequence = outbound_sequences_[message_id];
   advance_nonzero_sequence(sequence);
-  const auto bytes = encode_gameplay_envelope(message_id, sequence, payload);
+  const auto bytes = encode_gameplay_envelope(
+      message_id, lifecycle_states_[snapshot_.state.local_player_slot].generation, sequence, payload);
   const auto result = send_frame(FrameKind::GAMEPLAY, audience, snapshot_.state.local_player_slot,
                                  bytes, gameplay_lane(*policy));
   if (result == FrameSendResult::REJECTED)
@@ -923,8 +1113,8 @@ FrameSendResult SessionController::send_frame(const FrameKind kind,
         return transport_.send(connection, bytes, selected_lane);
       },
       [this](const auto connection) {
-        transport_.close_connection(connection, kGameplaySendFailureReason,
-                                    "reliable gameplay submission failed");
+        transport_.close_connection(connection, kReliableSendFailureReason,
+                                    "reliable frame submission failed");
       });
 }
 
@@ -964,8 +1154,17 @@ void SessionController::send_pending_bootstraps(const uint64_t now_ms) {
 }
 
 void SessionController::send_control(const ControlMessage& message, const Audience& audience) {
+  ControlMessage outgoing = message;
+  if (outgoing.kind == ControlKind::PROFILE &&
+      outgoing.profile.player_slot < lifecycle_states_.size() && outgoing.profile_generation == 0)
+    outgoing.profile_generation = lifecycle_states_[outgoing.profile.player_slot].generation;
+  if (outgoing.kind == ControlKind::ROSTER && outgoing.roster_generations.empty()) {
+    outgoing.roster_generations.reserve(snapshot_.state.player_limit);
+    for (PlayerSlot slot = 0; slot < snapshot_.state.player_limit; ++slot)
+      outgoing.roster_generations.push_back(lifecycle_states_[slot].generation);
+  }
   const auto bytes =
-      encode_control_message(message, adapter_.descriptor().maximum_profile_extension_bytes);
+      encode_control_message(outgoing, adapter_.descriptor().maximum_profile_extension_bytes);
   if (!bytes.empty() && snapshot_.state.local_player_slot != kInvalidPlayerSlot) {
     send_frame(FrameKind::CONTROL, audience, snapshot_.state.local_player_slot, bytes,
                TransportLane::CONTROL_RELIABLE);

@@ -1,6 +1,9 @@
 ;;-*-Lisp-*-
 (in-package goal)
 
+;; This type is referenced in externs and pointer fields before its full layout below.
+(declare-type base-turret process-focusable)
+
 ;; name: target-turret.gc
 ;; name in dgo: target-turret
 ;; dgos: DMI

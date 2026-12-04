@@ -27,14 +27,14 @@ jobs:
         run: |
           sudo apt update
           sudo apt install build-essential cmake \
-            clang gcc-10 g++-10 lcov make nasm libxrandr-dev \
+            clang gcc-12 g++-12 lcov make nasm libxrandr-dev \
             libxinerama-dev libxcursor-dev libpulse-dev \
             libxi-dev zip ninja-build libgl1-mesa-dev libssl-dev
 
-            sudo update-alternatives --install /usr/bin/gcc gcc /usr/bin/gcc-10 100
-            sudo update-alternatives --set gcc /usr/bin/gcc-10
-            sudo update-alternatives --install /usr/bin/g++ g++ /usr/bin/g++-10 100
-            sudo update-alternatives --set g++ /usr/bin/g++-10
+            sudo update-alternatives --install /usr/bin/gcc gcc /usr/bin/gcc-12 100
+            sudo update-alternatives --set gcc /usr/bin/gcc-12
+            sudo update-alternatives --install /usr/bin/g++ g++ /usr/bin/g++-12 100
+            sudo update-alternatives --set g++ /usr/bin/g++-12
 
       - name: Setup sccache
         uses: hendrikmuhs/ccache-action@v1.2.23
@@ -56,6 +56,55 @@ jobs:
 
       - name: Build Project
         run: cmake --build build --parallel $((`nproc`))
+
+      - name: Compile Multiplayer GOAL Queue, Event Producers, and Mission Sync Modules
+        timeout-minutes: 15
+        run: |
+          ./build/goalc/goalc --user-auto --game jak2 --cmd '
+          (begin
+          (make "out/jak2/obj/mp-event-queue.o")
+          (make "out/jak2/obj/mp-event-enqueuers.o")
+          (make "out/jak2/obj/mp-events.o")
+          (make "out/jak2/obj/mp-network.o")
+          (make "out/jak2/obj/mp-session.o")
+          (make "out/jak2/obj/mp-enemy-sync.o")
+          (make "out/jak2/obj/mp-event-hooks.o")
+          (make "out/jak2/obj/hover-formation-h.o")
+          (make "out/jak2/obj/hover-enemy-battle.o")
+          (make "out/jak2/obj/bombbot-sync.o")
+          (make "out/jak2/obj/burning-bush-sync.o")
+          (make "out/jak2/obj/castle-sync.o")
+          (make "out/jak2/obj/defend-stadium-sync.o")
+          (make "out/jak2/obj/dig-button-sync.o")
+          (make "out/jak2/obj/dig-clasp-sync.o")
+          (make "out/jak2/obj/drill-barons-ship-sync.o")
+          (make "out/jak2/obj/drill-mech-sync.o")
+          (make "out/jak2/obj/drill-rail-train.o")
+          (make "out/jak2/obj/drill-ship-sync.o")
+          (make "out/jak2/obj/helldog-sync.o")
+          (make "out/jak2/obj/left-behind.o")
+          (make "out/jak2/obj/liftcat-sync.o")
+          (make "out/jak2/obj/minigame-score-sync.o")
+          (make "out/jak2/obj/mp-mission-vehicles.o")
+          (make "out/jak2/obj/mp-mountain-collection.o")
+          (make "out/jak2/obj/mp-oracle-darkjak.o")
+          (make "out/jak2/obj/mp-palthrone.o")
+          (make "out/jak2/obj/mp-tomb-boulder.o")
+          (make "out/jak2/obj/mp-tomb-daxter-wait.o")
+          (make "out/jak2/obj/nest-sync.o")
+          (make "out/jak2/obj/passenger-mission.o")
+          (make "out/jak2/obj/port-run-sync.o")
+          (make "out/jak2/obj/ruins-break-sync.o")
+          (make "out/jak2/obj/sewer-water-sync.o")
+          (make "out/jak2/obj/strip-grenade-sync.o")
+          (make "out/jak2/obj/tomb-sync.o")
+          (make "out/jak2/obj/under-mech-sync.o")
+          (make "out/jak2/obj/under-sig-sync.o")
+          )'
+      - name: Run Jak 2 GOAL Queue Runtime Stress Test
+        # The Jak 2 fixture configures its matching DECI2 listener port in test_runner.cpp.
+        timeout-minutes: 10
+        run: ./build/goalc-test --gtest_color=yes --gtest_filter=Jak2KernelTest.MultiplayerEventQueueGrowsAndPreservesFifoThrough4096
 
       - name: Run Multiplayer Tests
         timeout-minutes: 10

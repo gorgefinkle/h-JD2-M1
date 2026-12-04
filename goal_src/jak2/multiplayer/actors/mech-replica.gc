@@ -105,7 +105,7 @@
             (set! (-> event payload trans axis) (-> block root trans data axis)))
           (dotimes (axis 4)
             (set! (-> event payload quat axis) (-> block root quat data axis)))
-          (mp-event-enqueue! event)))))
+          (mp-event-enqueue-or-retain! event)))))
   (none))
 
 (defbehavior mech-block-claim! target ()

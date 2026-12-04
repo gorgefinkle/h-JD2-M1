@@ -5,6 +5,7 @@
 
 #include "inja.hpp"
 
+#include "common/listener_common.h"
 #include "common/util/FileUtil.h"
 
 #include "game/runtime.h"
@@ -47,6 +48,9 @@ void CompilerTestRunner::run_static_test(inja::Environment& env,
                                          const std::string& test_file,
                                          const std::vector<std::string>& expected,
                                          std::optional<int> truncate) {
+  // Inja's write() does not create its output directory. Static GOAL tests
+  // must ensure their category directory exists before rendering the template.
+  file_util::create_dir_if_needed(getGeneratedDir(testCategory));
   env.write(test_file, {}, test_file);
   run_test(testCategory, test_file, expected, truncate);
 }
@@ -120,6 +124,7 @@ void runtime_no_kernel_jak2() {
   GameLaunchOptions game_options;
   game_options.disable_display = true;
   game_options.game_version = GameVersion::Jak2;
+  game_options.server_port = DECI2_PORT - 1 + static_cast<int>(GameVersion::Jak2);
   exec_runtime(game_options, argc, argv);
 }
 
@@ -137,6 +142,7 @@ void runtime_with_kernel_jak2() {
   GameLaunchOptions game_options;
   game_options.disable_display = true;
   game_options.game_version = GameVersion::Jak2;
+  game_options.server_port = DECI2_PORT - 1 + static_cast<int>(GameVersion::Jak2);
   exec_runtime(game_options, argc, argv);
 }
 
@@ -146,6 +152,7 @@ void runtime_with_kernel_jak3() {
   GameLaunchOptions game_options;
   game_options.disable_display = true;
   game_options.game_version = GameVersion::Jak3;
+  game_options.server_port = DECI2_PORT - 1 + static_cast<int>(GameVersion::Jak3);
   exec_runtime(game_options, argc, argv);
 }
 

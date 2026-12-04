@@ -28,8 +28,10 @@
      #f)
     ((nonnull? item) #t)
     (else
-     (mp-record-aid-dead-in-perm-list! aid)
-     (mp-event-enqueue-aid! MP_EVENT_BREAK aid)
+     ;; This runs from the task-manager update each frame while the item is absent.
+     ;; Do not commit the tombstone until the required break event is accepted.
+     (when (mp-event-enqueue-aid! MP_EVENT_BREAK aid)
+       (mp-record-aid-dead-in-perm-list! aid))
      #f)))
 
 (defun bush-talk-scene ((node uint))

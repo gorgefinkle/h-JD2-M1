@@ -61,7 +61,8 @@
     (when (and (nonnull? event) (mp-event-prepare! event MP_EVENT_HOVER_BATTLE_OWNER))
       (set! (-> event payload aid) aid)
       (set! (-> event payload owner) (the uint8 owner))
-      (mp-event-enqueue! event)))
+      ;; Ownership changes gate hover-manager spawning; retain them through queue backpressure.
+      (mp-event-enqueue-or-retain! event)))
   (none))
 
 (defun grant-hover-battle! ((index int) (owner int))

@@ -11,6 +11,7 @@
 #include "game/multiplayer/platform/session/cadence_scheduler.h"
 #include "game/multiplayer/platform/session/frame_submission.h"
 #include "game/multiplayer/platform/session/game_adapter.h"
+#include "game/multiplayer/platform/session/player_lifecycle.h"
 #include "game/multiplayer/platform/session/player_registry.h"
 #include "game/multiplayer/platform/session/session_snapshot.h"
 #include "game/multiplayer/platform/transport/session_platform.h"
@@ -99,6 +100,16 @@ class SessionController final : public GameSessionEndpoint {
                        Delivery delivery,
                        TransportLane lane,
                        std::span<const uint8_t> payload);
+  void handle_lifecycle(ConnectionId connection,
+                        PlayerSlot origin,
+                        Delivery delivery,
+                        TransportLane lane,
+                        std::span<const uint8_t> payload);
+  void send_lifecycle(PlayerSlot player_slot,
+                      const Audience& audience,
+                      PlayerDepartureReason reason = PlayerDepartureReason::LEFT);
+  void publish_lifecycle_snapshot(ConnectionId connection, PlayerSlot already_sent);
+  void apply_client_profile_if_ready(PlayerSlot player_slot);
   void handle_bootstrap(ConnectionId connection,
                         PlayerSlot origin,
                         Delivery delivery,
@@ -141,6 +152,9 @@ class SessionController final : public GameSessionEndpoint {
   SessionSnapshot snapshot_;
   PlayerProfile local_profile_;
   std::vector<PlayerProfile> profiles_;
+  std::array<PlayerLifecycleState, kInvalidPlayerSlot> lifecycle_states_ = {};
+  std::array<uint32_t, kInvalidPlayerSlot> announced_lifecycle_generations_ = {};
+  std::array<uint32_t, kInvalidPlayerSlot> profile_generations_ = {};
   std::array<uint32_t, 256> outbound_sequences_ = {};
   std::unordered_map<ConnectionId, PendingGate> pending_gates_;
   std::unordered_map<ConnectionId, uint64_t> pending_rejection_closes_;

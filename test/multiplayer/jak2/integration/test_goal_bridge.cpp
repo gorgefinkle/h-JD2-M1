@@ -470,6 +470,203 @@ TEST(Jak2GoalBridge, NativeEventDefinitionsMatchEveryGoalIdAndPayloadSize) {
   }
 }
 
+TEST(Jak2GoalSource, EnemyCueEventDispatchResolvesEnemyAndPassesRecorderSignature) {
+  const auto event_types = file_util::read_text_file(
+      fs::path(MP_SOURCE_ROOT) / "goal_src/jak2/multiplayer/event/mp-event-types.gc");
+  const auto handlers = file_util::read_text_file(
+      fs::path(MP_SOURCE_ROOT) / "goal_src/jak2/multiplayer/event/mp-event-handlers.gc");
+  const auto enemy_sync = file_util::read_text_file(
+      fs::path(MP_SOURCE_ROOT) / "goal_src/jak2/multiplayer/system/enemy/mp-enemy-sync.gc");
+
+  const auto handler_start = handlers.find("(defun mp-event-handler-enemy-cue ((evt mp-aid-event))");
+  ASSERT_NE(handler_start, std::string::npos);
+  const auto handler_end = handlers.find("\n(defun ", handler_start + 1);
+  ASSERT_NE(handler_end, std::string::npos);
+  const auto handler = handlers.substr(handler_start, handler_end - handler_start);
+
+  EXPECT_NE(handler.find("(find-enemy-by-aid aid)"), std::string::npos);
+  EXPECT_NE(handler.find("(enemy-note-cue! proc aid (-> evt etype))"), std::string::npos);
+  EXPECT_NE(enemy_sync.find("(defun enemy-note-cue! ((proc enemy) (aid uint) (event-type uint))"),
+            std::string::npos);
+
+  const std::string expected_route =
+      "(mp-event-handler-enemy-cue (the-as mp-aid-event evt))";
+  std::size_t route_count = 0;
+  for (std::size_t pos = event_types.find(expected_route); pos != std::string::npos;
+       pos = event_types.find(expected_route, pos + expected_route.size())) {
+    ++route_count;
+  }
+  EXPECT_EQ(route_count, 2u);
+}
+
+// Guard the producer contract separately from the queue stress test: an event
+// that cannot be retained must not cause the local gameplay action to be swallowed.
+TEST(Jak2GoalSource, HitRequestProducersPreserveLocalFallbackWhenRetentionFails) {
+  const auto actor_source = file_util::read_text_file(
+      fs::path(MP_SOURCE_ROOT) / "goal_src/jak2/multiplayer/actors/mp-actor-hit-sync.gc");
+  const auto actor_request_start = actor_source.find("(defun mp-actor-send-local-hit-request!");
+  ASSERT_NE(actor_request_start, std::string::npos);
+  const auto actor_handler_start = actor_source.find("(defun mp-actor-handle-attack-hijack",
+                                                     actor_request_start);
+  ASSERT_NE(actor_handler_start, std::string::npos);
+  const auto actor_request = actor_source.substr(actor_request_start,
+                                                  actor_handler_start - actor_request_start);
+  const auto actor_request_fallback = actor_request.rfind("#f))");
+  ASSERT_NE(actor_request_fallback, std::string::npos);
+  EXPECT_GT(actor_request_fallback, actor_request.find("(return #t)"));
+  const auto check_actor_branch = [&](const std::string& event_type) {
+    const auto send_check = actor_request.find(
+        "(when (mp-actor-send-attack-event! e-proc attacker info arg3 " + event_type +
+        " net-id new-hp)");
+    ASSERT_NE(send_check, std::string::npos);
+    const auto remembered_attack =
+        actor_request.find("(set! (-> rec last-local-attack-id)", send_check);
+    const auto remembered_time =
+        actor_request.find("(set! (-> rec last-local-attack-time)", send_check);
+    const auto accepted_return = actor_request.find("(return #t)", send_check);
+    ASSERT_NE(remembered_attack, std::string::npos);
+    ASSERT_NE(remembered_time, std::string::npos);
+    ASSERT_NE(accepted_return, std::string::npos);
+    EXPECT_LT(send_check, remembered_attack);
+    EXPECT_LT(remembered_attack, remembered_time);
+    EXPECT_LT(remembered_time, accepted_return);
+  };
+  check_actor_branch("MP_EVENT_ATTACK_PED");
+  check_actor_branch("MP_EVENT_ATTACK_ENEMY");
+
+  const auto actor_handler_end = actor_source.find("(defun mp-actor-broadcast-attack",
+                                                   actor_handler_start);
+  ASSERT_NE(actor_handler_end, std::string::npos);
+  const auto actor_handler = actor_source.substr(actor_handler_start,
+                                                  actor_handler_end - actor_handler_start);
+  const std::string expected_actor_fallback =
+      "(if (mp-actor-send-local-hit-request! e-proc attacker arg3)\n"
+      "          (return 'block)\n"
+      "          (return 'allow))";
+  EXPECT_NE(actor_handler.find(expected_actor_fallback), std::string::npos);
+
+  const auto squid_source = file_util::read_text_file(
+      fs::path(MP_SOURCE_ROOT) / "goal_src/jak2/multiplayer/system/boss/mp-palace-squid-sync.gc");
+  const auto squid_request_start = squid_source.find("(defun mp-palace-squid-send-hit-request!");
+  ASSERT_NE(squid_request_start, std::string::npos);
+  const auto squid_request_end = squid_source.find("(defun mp-palace-squid-should-swallow-attack?",
+                                                   squid_request_start);
+  ASSERT_NE(squid_request_end, std::string::npos);
+  const auto squid_request = squid_source.substr(squid_request_start,
+                                                  squid_request_end - squid_request_start);
+  const auto queued_check = squid_request.find("(when (mp-palace-squid-queue-event!");
+  ASSERT_NE(queued_check, std::string::npos);
+  const auto remembered_request = squid_request.find("(set! (-> proc mp-last-hit-request) attack-id)",
+                                                      queued_check);
+  const auto accepted_return = squid_request.find("(return #t)", queued_check);
+  ASSERT_NE(remembered_request, std::string::npos);
+  ASSERT_NE(accepted_return, std::string::npos);
+  EXPECT_LT(queued_check, remembered_request);
+  EXPECT_LT(remembered_request, accepted_return);
+  const auto squid_request_fallback = squid_request.rfind("#f)");
+  ASSERT_NE(squid_request_fallback, std::string::npos);
+  EXPECT_GT(squid_request_fallback, accepted_return);
+
+  const auto squid_hijack_start = squid_request_end;
+  const auto squid_hijack_end = squid_source.find("(defun mp-palace-squid-note-grenade-spawn!",
+                                                  squid_hijack_start);
+  ASSERT_NE(squid_hijack_end, std::string::npos);
+  const auto squid_hijack = squid_source.substr(squid_hijack_start,
+                                                 squid_hijack_end - squid_hijack_start);
+  const std::string squid_forward_with_local_fallback =
+      "(if (and attacker (nonzero? attacker) *target* (nonzero? *target*) (= attacker *target*))\n"
+      "      (mp-palace-squid-send-hit-request! proc msg)\n"
+      "      #t)";
+  EXPECT_NE(squid_hijack.find(squid_forward_with_local_fallback), std::string::npos);
+}
+
+TEST(Jak2GoalSource, HoverBattleOwnershipEventsUseRetainedQueue) {
+  const auto source = file_util::read_text_file(
+      fs::path(MP_SOURCE_ROOT) / "goal_src/jak2/multiplayer/system/battle/hover-battle-sync.gc");
+  const auto start = source.find("(defun send-hover-battle-owner!");
+  ASSERT_NE(start, std::string::npos);
+  const auto end = source.find("\n(defun ", start + 1);
+  ASSERT_NE(end, std::string::npos);
+  const auto producer = source.substr(start, end - start);
+  EXPECT_NE(producer.find("(mp-event-enqueue-or-retain! event)"), std::string::npos);
+  EXPECT_EQ(producer.find("(mp-event-enqueue! event)"), std::string::npos);
+}
+
+TEST(Jak2GoalSource, UnderSigPuzzleEventsUseRetainedQueue) {
+  const auto source = file_util::read_text_file(
+      fs::path(MP_SOURCE_ROOT) / "goal_src/jak2/multiplayer/mission/under-sig-sync.gc");
+  const auto check_producer = [&](const std::string& declaration) {
+    const auto start = source.find(declaration);
+    ASSERT_NE(start, std::string::npos);
+    const auto end = source.find("\n(defun ", start + 1);
+    ASSERT_NE(end, std::string::npos);
+    const auto producer = source.substr(start, end - start);
+    EXPECT_NE(producer.find("(mp-event-enqueue-or-retain! event)"), std::string::npos);
+    EXPECT_EQ(producer.find("(mp-event-enqueue! event)"), std::string::npos);
+  };
+  check_producer("(defun send-under-block!");
+  check_producer("(defun send-under-sig-task!");
+}
+
+TEST(Jak2GoalSource, OneShotGameplayEventsUseRetainedQueue) {
+  const auto task_source = file_util::read_text_file(
+      fs::path(MP_SOURCE_ROOT) / "goal_src/jak2/multiplayer/data/mp-task-sync-hooks.gc");
+  const auto task_start = task_source.find("(defun send-task-close-request!");
+  const auto task_end = task_source.find("\n(defun mp-task-hook-drill-eggs-resolution-close!", task_start);
+  ASSERT_NE(task_start, std::string::npos);
+  ASSERT_NE(task_end, std::string::npos);
+  const auto task_producer = task_source.substr(task_start, task_end - task_start);
+  EXPECT_NE(task_producer.find("(mp-event-enqueue-or-retain! event)"), std::string::npos);
+  EXPECT_EQ(task_producer.find("(mp-event-enqueue! event)"), std::string::npos);
+
+  const auto event_source = file_util::read_text_file(
+      fs::path(MP_SOURCE_ROOT) / "goal_src/jak2/multiplayer/event/mp-event-handlers.gc");
+  const auto collectable_start = event_source.find("(defun collectable-sync-counts!");
+  const auto collectable_end = event_source.find("\n(defun orb-apply-collected-aid!", collectable_start);
+  ASSERT_NE(collectable_start, std::string::npos);
+  ASSERT_NE(collectable_end, std::string::npos);
+  const auto collectable_producer =
+      event_source.substr(collectable_start, collectable_end - collectable_start);
+  EXPECT_NE(collectable_producer.find("(mp-event-enqueue-or-retain! evt)"), std::string::npos);
+  EXPECT_EQ(collectable_producer.find("(mp-event-enqueue! evt)"), std::string::npos);
+
+  const auto minigame_source = file_util::read_text_file(
+      fs::path(MP_SOURCE_ROOT) / "goal_src/jak2/multiplayer/mission/minigame-score-sync.gc");
+  const auto minigame_start = minigame_source.find("(defun minigame-send-score!");
+  const auto minigame_end = minigame_source.find("\n(defun minigame-mission-open?", minigame_start);
+  ASSERT_NE(minigame_start, std::string::npos);
+  ASSERT_NE(minigame_end, std::string::npos);
+  const auto minigame_producer = minigame_source.substr(minigame_start, minigame_end - minigame_start);
+  const auto minigame_enqueue =
+      minigame_producer.find("(mp-event-enqueue-or-retain! event)");
+  const auto minigame_cache =
+      minigame_producer.find("(set! (-> *minigame-scores* player-slot) score)");
+  ASSERT_NE(minigame_enqueue, std::string::npos);
+  ASSERT_NE(minigame_cache, std::string::npos);
+  EXPECT_LT(minigame_enqueue, minigame_cache);
+  EXPECT_EQ(minigame_producer.find("(mp-event-enqueue! event)"), std::string::npos);
+
+  const auto strip_source = file_util::read_text_file(
+      fs::path(MP_SOURCE_ROOT) / "goal_src/jak2/multiplayer/mission/strip-grenade-sync.gc");
+  const auto strip_start = strip_source.find("(defun send-strip-grenade-control!");
+  const auto strip_end = strip_source.find("\n(defun strip-grenade-reset-local-task!", strip_start);
+  ASSERT_NE(strip_start, std::string::npos);
+  ASSERT_NE(strip_end, std::string::npos);
+  const auto strip_producer = strip_source.substr(strip_start, strip_end - strip_start);
+  EXPECT_NE(strip_producer.find("(mp-event-enqueue-or-retain! event)"), std::string::npos);
+  EXPECT_EQ(strip_producer.find("(mp-event-enqueue! event)"), std::string::npos);
+
+  const auto mech_source = file_util::read_text_file(
+      fs::path(MP_SOURCE_ROOT) / "goal_src/jak2/multiplayer/actors/mech-replica.gc");
+  const auto mech_start = mech_source.find("(defun report-mech-block-grab!");
+  const auto mech_end = mech_source.find("\n(defbehavior mech-block-claim!", mech_start);
+  ASSERT_NE(mech_start, std::string::npos);
+  ASSERT_NE(mech_end, std::string::npos);
+  const auto mech_producer = mech_source.substr(mech_start, mech_end - mech_start);
+  EXPECT_NE(mech_producer.find("(mp-event-enqueue-or-retain! event)"), std::string::npos);
+  EXPECT_EQ(mech_producer.find("(mp-event-enqueue! event)"), std::string::npos);
+}
+
 TEST(Jak2GoalBridge, GungameStateHandlersPreserveEventReplies) {
   ASSERT_TRUE(file_util::setup_project_path(fs::path(MP_SOURCE_ROOT), true));
   goos::Interpreter interpreter;
@@ -736,12 +933,25 @@ TEST(Jak2GoalBridge, ExchangeCopiesLocalStateAndAcknowledgesOnlyAcceptedEvents) 
   const auto events = mailbox.take_outbound_events(1);
   ASSERT_EQ(events.size(), 1u);
   EXPECT_EQ(events[0].payload[0], 7u);
+  ASSERT_TRUE(mailbox.commit_outbound_events(events.size()));
   std::vector<multiplayer::jak2::core::GameEvent> full(
       multiplayer::jak2::application::kReplicationEventCapacity);
   ASSERT_TRUE(mailbox.push_outbound_events(full));
   state.outbound_event_count = 1;
   ASSERT_TRUE(multiplayer::jak2::bridge::exchange_state(0x12000, mailbox));
   EXPECT_EQ(state.outbound_event_count, 1);
+
+  auto queued = mailbox.take_outbound_events(
+      multiplayer::jak2::application::kReplicationEventCapacity);
+  ASSERT_EQ(queued.size(), multiplayer::jak2::application::kReplicationEventCapacity);
+  ASSERT_TRUE(mailbox.commit_outbound_events(queued.size()));
+
+  ASSERT_TRUE(multiplayer::jak2::bridge::exchange_state(0x12000, mailbox));
+  EXPECT_EQ(state.outbound_event_count, 0);
+  const auto retried = mailbox.take_outbound_events(1);
+  ASSERT_EQ(retried.size(), 1u);
+  EXPECT_EQ(retried[0].payload[0], 7u);
+  ASSERT_TRUE(mailbox.commit_outbound_events(retried.size()));
 }
 
 TEST(Jak2GoalBridge, ExchangeCapturesReleasedVehicleStateWithoutSeatOccupancy) {

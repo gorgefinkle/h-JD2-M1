@@ -319,6 +319,9 @@
 
 (defun mp-enemy-release-auth-record! ((rec mp-enemy-auth-record))
   (when (nonnull? rec)
+    ;; Keep the AID record until a rejected death notification has been queued.
+    (when (nonzero? (-> rec pending-death?))
+      (return (the-as none 0)))
     (let ((proc (handle->process-safe (-> rec process-handle))))
       (when (and (nonnull? proc)
                  (type? proc enemy)
@@ -427,6 +430,7 @@
     (set! (-> rec last-transfer-time) 0)
     (set! (-> rec combat-owner-player-slot) (the uint8 MP_INVALID_PLAYER_SLOT))
     (set! (-> rec just-taken-authority) #f)
+    (set! (-> rec pending-death?) (the uint8 0))
     (set! (-> rec owner-player-slot) (the uint8 (mp-host-player-slot)))
     (mp-enemy-reset-presentation! rec proc))
   (none))

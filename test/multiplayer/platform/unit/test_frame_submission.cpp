@@ -1,6 +1,7 @@
 #include <algorithm>
 #include <array>
 #include <vector>
+#include <utility>
 
 #include "game/multiplayer/platform/session/frame_submission.h"
 #include "gtest/gtest.h"
@@ -74,13 +75,18 @@ TEST(FrameSubmission, UnreliableRejectionLeavesConnectionsOpen) {
   }
 }
 
-TEST(FrameSubmission, ControlAndBootstrapRejectionKeepTheirExistingClosePolicy) {
-  const std::array<ConnectionId, 1> recipients = {1};
-  for (const auto kind : {FrameKind::CONTROL, FrameKind::BOOTSTRAP}) {
+TEST(FrameSubmission, EveryReliableFrameLaneClosesOnlyTheFailedRecipient) {
+  const std::array<ConnectionId, 2> recipients = {1, 2};
+  const std::array<std::pair<FrameKind, TransportLane>, 3> reliable_frames = {{
+      {FrameKind::CONTROL, TransportLane::CONTROL_RELIABLE},
+      {FrameKind::LIFECYCLE, TransportLane::GAMEPLAY_RELIABLE},
+      {FrameKind::BOOTSTRAP, TransportLane::GAMEPLAY_RELIABLE},
+  }};
+  for (const auto& [kind, lane] : reliable_frames) {
     Submission submission = {.rejected = {1}};
-    EXPECT_EQ(submission.run(recipients, kind, TransportLane::CONTROL_RELIABLE),
-              FrameSendResult::REJECTED);
-    EXPECT_TRUE(submission.closed.empty());
+    EXPECT_EQ(submission.run(recipients, kind, lane), FrameSendResult::QUEUED);
+    EXPECT_EQ(submission.attempted, (std::vector<ConnectionId>{1, 2}));
+    EXPECT_EQ(submission.closed, (std::vector<ConnectionId>{1}));
   }
 }
 

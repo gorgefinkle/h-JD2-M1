@@ -33,7 +33,7 @@
         (let ((event (new 'stack-no-clear 'task-close-request-event)))
           (when (and (nonnull? event) (mp-event-prepare! event MP_EVENT_TASK_NODE_CLOSE))
             (set! (-> event payload) (the uint8 index))
-            (mp-event-enqueue! event))))))
+            (mp-event-enqueue-or-retain! event))))))
   (none))
 
 (defun mp-task-hook-drill-eggs-resolution-close! ()

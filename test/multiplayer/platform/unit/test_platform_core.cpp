@@ -77,6 +77,40 @@ TEST(PlatformCore, BoundedMailboxPreservesOrderAndAtomicBatches) {
   EXPECT_EQ(mailbox.size(), 0u);
 }
 
+TEST(PlatformCore, BoundedMailboxReservationsProtectRollbackFromConcurrentProducers) {
+  multiplayer::platform::BoundedMailbox<int, 5> mailbox;
+  ASSERT_TRUE(mailbox.push_back(std::array{1, 2, 3, 4, 5}));
+
+  const auto sending = mailbox.take_reserved(3);
+  EXPECT_EQ(sending, (std::vector<int>{1, 2, 3}));
+  EXPECT_EQ(mailbox.size(), 2u);
+  EXPECT_EQ(mailbox.remaining(), 0u);
+
+  // A producer running on another thread cannot occupy slots reserved for rollback.
+  bool producer_accepted = true;
+  std::thread producer([&] { producer_accepted = mailbox.push_back(std::array{6, 7}); });
+  producer.join();
+  EXPECT_FALSE(producer_accepted);
+  ASSERT_TRUE(mailbox.commit_reserved(2));
+  ASSERT_TRUE(mailbox.push_back(std::array{6}));
+  ASSERT_TRUE(mailbox.restore_front_reserved(std::array{3}));
+
+  EXPECT_EQ(mailbox.take(5), (std::vector<int>{3, 4, 5, 6}));
+  EXPECT_EQ(mailbox.remaining(), 5u);
+}
+
+TEST(PlatformCore, BoundedMailboxClearInvalidatesOutstandingReservations) {
+  multiplayer::platform::BoundedMailbox<int, 2> mailbox;
+  ASSERT_TRUE(mailbox.push_back(std::array{1, 2}));
+  const auto sending = mailbox.take_reserved(2);
+  ASSERT_EQ(sending.size(), 2u);
+
+  mailbox.clear();
+  EXPECT_FALSE(mailbox.restore_front_reserved(sending));
+  EXPECT_EQ(mailbox.size(), 0u);
+  EXPECT_EQ(mailbox.remaining(), 2u);
+}
+
 TEST(PlatformCore, BoundedMailboxSelectiveRemovalPreservesOrderAndRestoresCapacity) {
   multiplayer::platform::BoundedMailbox<int, 5> mailbox;
   ASSERT_TRUE(mailbox.push_back(std::array{1, 2, 3, 4, 5}));

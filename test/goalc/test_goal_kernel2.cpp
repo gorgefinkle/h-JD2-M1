@@ -165,3 +165,10 @@ TEST_F(Jak2KernelTest, ThrowXmm) {
   expected += "0\n";
   EXPECT_EQ(expected, result);
 }
+
+
+TEST_F(Jak2KernelTest, MultiplayerEventQueueGrowsAndPreservesFifoThrough4096) {
+  std::string testCategory = "jak2";
+  shared_compiler->runner.run_static_test(
+      testCategory, "mp-event-queue-stress.gc", {"PASS\n0\n"});
+}

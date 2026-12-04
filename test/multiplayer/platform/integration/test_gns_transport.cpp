@@ -9,6 +9,7 @@
 #include <optional>
 #include <ranges>
 #include <stdexcept>
+#include <string_view>
 #include <thread>
 #include <vector>
 
@@ -154,10 +155,20 @@ constexpr GameMessagePolicy kTestPolicy = {
     .maximum_payload_bytes = 64 * 1024,
 };
 
+constexpr GameMessagePolicy kReliableTestPolicy = {
+    .id = 1,
+    .name = "STATE_RELIABLE",
+    .direction = MessageDirection::BIDIRECTIONAL,
+    .delivery = Delivery::RELIABLE_ORDERED,
+    .cadence = CadenceMode::ON_DEMAND,
+    .maximum_payload_bytes = 64 * 1024,
+};
+
 class RecordingHandler final : public PacketHandler {
  public:
-  explicit RecordingHandler(std::function<ValidatedPayload(const GameplayMessage&)> record)
-      : PacketHandler(kTestPolicy), record_(std::move(record)) {}
+  RecordingHandler(GameMessagePolicy policy,
+                   std::function<ValidatedPayload(const GameplayMessage&)> record)
+      : PacketHandler(policy), record_(std::move(record)) {}
   ValidatedPayload receive(const GameplayMessage& message, GameSessionEndpoint&) override {
     return record_(message);
   }
@@ -168,16 +179,22 @@ class RecordingHandler final : public PacketHandler {
 };
 
 std::vector<std::unique_ptr<PacketHandler>> recording_handlers(
-    std::function<ValidatedPayload(const GameplayMessage&)> record) {
+    std::function<ValidatedPayload(const GameplayMessage&)> record,
+    bool include_reliable_policy = false) {
   std::vector<std::unique_ptr<PacketHandler>> handlers;
-  handlers.push_back(std::make_unique<RecordingHandler>(std::move(record)));
+  handlers.push_back(std::make_unique<RecordingHandler>(kTestPolicy, record));
+  if (include_reliable_policy)
+    handlers.push_back(std::make_unique<RecordingHandler>(kReliableTestPolicy, std::move(record)));
   return handlers;
 }
 
 class RecordingAdapter final : public GameAdapter {
  public:
-  explicit RecordingAdapter(std::string game_id = "test", std::string identity = "test-build")
-      : packets_(recording_handlers([this](const auto& message) { return record(message); }),
+  explicit RecordingAdapter(std::string game_id = "test",
+                            std::string identity = "test-build",
+                            bool include_reliable_policy = false)
+      : packets_(recording_handlers([this](const auto& message) { return record(message); },
+                                    include_reliable_policy),
                  64 * 1024) {
     descriptor_.game_id = std::move(game_id);
     descriptor_.compatibility_identity = std::move(identity);
@@ -1323,7 +1340,20 @@ TEST(GnsTransportIntegration, SessionAdmissionProfilesAndRelayStayAboveTransport
   EXPECT_EQ(client.snapshot().connections.front().network.connection_id,
             client.transport().host_connection_id());
   const std::vector<uint8_t> payload(4096, 0x5a);
-  const auto first_sequence = client.send_gameplay(0, Audience::everyone(), payload);
+  std::optional<uint32_t> first_sequence;
+  ASSERT_TRUE(pump_until(
+      [&] {
+        const auto now = now_ms();
+        host.pump(now);
+        client.pump(now);
+        observer.pump(now);
+      },
+      [&] {
+        // Admission enters LOBBY before the client's ACTIVE lifecycle barrier
+        // is necessarily delivered. Wait until the public gameplay send path opens.
+        first_sequence = client.send_gameplay(0, Audience::everyone(), payload);
+        return first_sequence.has_value();
+      }));
   ASSERT_TRUE(first_sequence);
   EXPECT_EQ(*first_sequence, 1u);
   uint64_t host_receive_pump_ms = 0;
@@ -1395,10 +1425,14 @@ TEST(GnsTransportIntegration, HostSharesPlayerPingsWithEveryClientAndClearsDepar
     client.pump(clock);
     observer.pump(clock);
   };
-  ASSERT_TRUE(pump_until(pump, [&] {
+  const bool all_players_visible = pump_until(pump, [&] {
     return host.snapshot().players.size() == 3 && client.snapshot().players.size() == 3 &&
            observer.snapshot().players.size() == 3;
-  }));
+  });
+  EXPECT_EQ(host.snapshot().players.size(), 3u) << "host roster";
+  EXPECT_EQ(client.snapshot().players.size(), 3u) << "first client roster";
+  EXPECT_EQ(observer.snapshot().players.size(), 3u) << "second client roster";
+  ASSERT_TRUE(all_players_visible);
   clock += 1000;
   pump();
   const auto published = host.snapshot().player_pings;
@@ -1591,10 +1625,14 @@ TEST(GnsTransportIntegration, DuplicateControlsAreSuppressedAndFloodClosesOnlyTh
     client.pump(clock);
     observer.pump(clock);
   };
-  ASSERT_TRUE(pump_until(pump, [&] {
+  const bool all_players_visible = pump_until(pump, [&] {
     return host.snapshot().players.size() == 3 && client.snapshot().players.size() == 3 &&
            observer.snapshot().players.size() == 3;
-  }));
+  });
+  EXPECT_EQ(host.snapshot().players.size(), 3u) << "host roster";
+  EXPECT_EQ(client.snapshot().players.size(), 3u) << "first client roster";
+  EXPECT_EQ(observer.snapshot().players.size(), 3u) << "second client roster";
+  ASSERT_TRUE(all_players_visible);
   const auto player_slot = client.snapshot().state.local_player_slot;
   auto duplicate = client.local_profile();
   duplicate.player_slot = player_slot;
@@ -1605,7 +1643,8 @@ TEST(GnsTransportIntegration, DuplicateControlsAreSuppressedAndFloodClosesOnlyTh
                                    TransportLane::CONTROL_RELIABLE);
   };
   host_adapter.profile_changes.clear();
-  ASSERT_TRUE(send({.kind = ControlKind::PROFILE, .profile = duplicate}));
+  ASSERT_TRUE(send({.kind = ControlKind::PROFILE, .profile = duplicate,
+                     .profile_generation = 1}));
   ASSERT_TRUE(send({.kind = ControlKind::SET_READY, .ready = false}));
   ASSERT_TRUE(send({.kind = ControlKind::SET_CHARACTER, .character = PlayerCharacter::JAK}));
   ASSERT_TRUE(send({.kind = ControlKind::SET_READY, .ready = true}));
@@ -1642,6 +1681,300 @@ TEST(GnsTransportIntegration, DuplicateControlsAreSuppressedAndFloodClosesOnlyTh
   EXPECT_EQ(client.snapshot().state.local_player_slot, player_slot);
 }
 
+TEST(GnsTransportIntegration, DepartureControlRejectsQueuedRealTimeFromRetiredGeneration) {
+  RecordingAdapter host_adapter;
+  RecordingAdapter client_adapter;
+  RecordingAdapter observer_adapter;
+  SessionController host(host_adapter);
+  SessionController client(client_adapter);
+  SessionController observer(observer_adapter);
+  ASSERT_TRUE(host.host(host_config(available_udp_port(), 3)));
+  ASSERT_TRUE(client.connect(client_config(host.local_port())));
+  ASSERT_TRUE(observer.connect(client_config(host.local_port())));
+  const auto pump = [&] {
+    const auto now = now_ms();
+    host.pump(now);
+    client.pump(now);
+    observer.pump(now);
+  };
+  ASSERT_TRUE(pump_until(pump, [&] {
+    const auto departing_slot = client.snapshot().state.local_player_slot;
+    const auto has_profile = [&](const auto& profiles) {
+      return std::ranges::any_of(profiles, [&](const auto& value) {
+        return value.player_slot == departing_slot;
+      });
+    };
+    return departing_slot != kInvalidPlayerSlot && host.snapshot().players.size() == 3 &&
+           has_profile(client_adapter.profile_changes) &&
+           has_profile(observer_adapter.profile_changes);
+  }));
+  const auto departing_slot = client.snapshot().state.local_player_slot;
+  const auto observer_slot = observer.snapshot().state.local_player_slot;
+  const auto host_connections = host.snapshot().connections;
+  const auto observer_connection = std::ranges::find_if(
+      host_connections, [&](const auto& value) { return value.player_slot == observer_slot; });
+  ASSERT_NE(observer_connection, host_connections.end());
+
+  // The host emits the gameplay-lane retirement barrier before the
+  // control-lane departure notification. Deliver it first here.
+  const auto departure_barrier = encode_player_lifecycle_envelope(
+      {.player_slot = departing_slot, .generation = 2, .active = false,
+       .reason = PlayerDepartureReason::LEFT});
+  ASSERT_FALSE(departure_barrier.empty());
+  const auto departure_barrier_frame =
+      encode_message_frame(FrameKind::LIFECYCLE, 0, departure_barrier);
+  ASSERT_TRUE(host.transport().send(observer_connection->network.connection_id,
+                                    departure_barrier_frame, TransportLane::GAMEPLAY_RELIABLE));
+  ASSERT_TRUE(pump_until(pump, [&] { return observer_adapter.departures.size() == 1; }));
+  EXPECT_EQ(observer_adapter.departures.front(), departing_slot);
+
+  // The corresponding control-lane notification may arrive later, but it must
+  // not report a second departure or roll the slot state backward.
+  const auto departure = encode_control_message(
+      {.kind = ControlKind::DEPARTURE, .lifecycle_generation = 2,
+       .player_slot = departing_slot,
+       .reason = static_cast<uint8_t>(PlayerDepartureReason::LEFT)}, 16);
+  ASSERT_FALSE(departure.empty());
+  const auto departure_frame =
+      encode_message_frame(FrameKind::CONTROL, 0, departure);
+  ASSERT_TRUE(host.transport().send(observer_connection->network.connection_id, departure_frame,
+                                    TransportLane::CONTROL_RELIABLE));
+  constexpr std::string_view departure_marker = "departure-control-processed";
+  const auto marker_payload =
+      encode_control_message({.kind = ControlKind::CHAT,
+                              .chat_text = std::string(departure_marker)}, 16);
+  ASSERT_FALSE(marker_payload.empty());
+  const auto marker_frame = encode_message_frame(FrameKind::CONTROL, 0, marker_payload);
+  ASSERT_TRUE(host.transport().send(observer_connection->network.connection_id, marker_frame,
+                                    TransportLane::CONTROL_RELIABLE));
+  ASSERT_TRUE(pump_until(pump, [&] {
+    return observer_adapter.departures.size() == 1 && !observer.snapshot().chat.empty() &&
+           observer.snapshot().chat.back().text == departure_marker;
+  }));
+  EXPECT_EQ(observer_adapter.departures.size(), 1u);
+
+  // An older ACTIVE lifecycle barrier arriving after retirement must not
+  // reactivate the departed occupant.
+  const auto stale_lifecycle = encode_player_lifecycle_envelope(
+      {.player_slot = departing_slot, .generation = 1, .active = true});
+  ASSERT_FALSE(stale_lifecycle.empty());
+  const auto stale_lifecycle_frame =
+      encode_message_frame(FrameKind::LIFECYCLE, 0, stale_lifecycle);
+  ASSERT_TRUE(host.transport().send(observer_connection->network.connection_id,
+                                    stale_lifecycle_frame, TransportLane::GAMEPLAY_RELIABLE));
+  for (size_t update = 0; update < 20; ++update)
+    pump();
+  EXPECT_EQ(observer_adapter.departures.size(), 1u);
+
+  const std::array<uint8_t, 1> stale_payload = {0x77};
+  const auto stale_event = encode_gameplay_envelope(1, 1, 1, stale_payload);
+  const auto stale_frame = encode_message_frame(FrameKind::GAMEPLAY, departing_slot, stale_event);
+  ASSERT_TRUE(host.transport().send(observer_connection->network.connection_id, stale_frame,
+                                    TransportLane::GAMEPLAY_RELIABLE));
+  for (size_t update = 0; update < 20; ++update)
+    pump();
+  EXPECT_TRUE(observer_adapter.received.empty());
+}
+
+TEST(GnsTransportIntegration, NewProfileAnnouncementRejectsOldGameplayBeforeLifecycleBarrier) {
+  RecordingAdapter host_adapter;
+  RecordingAdapter client_adapter;
+  RecordingAdapter observer_adapter("test", "test-build", true);
+  SessionController host(host_adapter);
+  SessionController client(client_adapter);
+  SessionController observer(observer_adapter);
+  ASSERT_TRUE(host.host(host_config(available_udp_port(), 3)));
+  ASSERT_TRUE(client.connect(client_config(host.local_port())));
+  ASSERT_TRUE(observer.connect(client_config(host.local_port())));
+  const auto pump = [&] {
+    const auto now = now_ms();
+    host.pump(now);
+    client.pump(now);
+    observer.pump(now);
+  };
+  ASSERT_TRUE(pump_until(pump, [&] {
+    const auto departing_slot = client.snapshot().state.local_player_slot;
+    const auto has_profile = [&](const auto& profiles) {
+      return std::ranges::any_of(profiles, [&](const auto& value) {
+        return value.player_slot == departing_slot;
+      });
+    };
+    return departing_slot != kInvalidPlayerSlot && host.snapshot().players.size() == 3 &&
+           has_profile(observer_adapter.profile_changes);
+  }));
+  const auto departing_slot = client.snapshot().state.local_player_slot;
+  const auto observer_slot = observer.snapshot().state.local_player_slot;
+  const auto connections = host.snapshot().connections;
+  const auto observer_connection = std::ranges::find_if(
+      connections, [&](const auto& value) { return value.player_slot == observer_slot; });
+  ASSERT_NE(observer_connection, connections.end());
+
+  const auto host_slot = host.snapshot().state.local_player_slot;
+  constexpr uint32_t departure_generation = 2;
+  constexpr uint32_t replacement_generation = 3;
+  constexpr std::string_view departure_marker = "old-occupant-departed";
+  constexpr std::string_view replacement_marker = "replacement-profile-announced";
+
+  // The host queues DEPARTURE on CONTROL_RELIABLE before it can publish the
+  // replacement profile. Observe that ordering explicitly: the old identity
+  // must be retired before a different identity may occupy the same slot.
+  const auto departure_payload =
+      encode_control_message({.kind = ControlKind::DEPARTURE,
+                              .lifecycle_generation = departure_generation,
+                              .player_slot = departing_slot,
+                              .reason = static_cast<uint8_t>(PlayerDepartureReason::LEFT)},
+                             16);
+  ASSERT_FALSE(departure_payload.empty());
+  const auto departure_frame =
+      encode_message_frame(FrameKind::CONTROL, host_slot, departure_payload);
+  ASSERT_TRUE(host.transport().send(observer_connection->network.connection_id, departure_frame,
+                                    TransportLane::CONTROL_RELIABLE));
+  const auto departure_marker_payload =
+      encode_control_message({.kind = ControlKind::CHAT,
+                              .chat_text = std::string(departure_marker)}, 16);
+  ASSERT_FALSE(departure_marker_payload.empty());
+  const auto departure_marker_frame =
+      encode_message_frame(FrameKind::CONTROL, host_slot, departure_marker_payload);
+  ASSERT_TRUE(host.transport().send(observer_connection->network.connection_id,
+                                    departure_marker_frame, TransportLane::CONTROL_RELIABLE));
+  ASSERT_TRUE(pump_until(pump, [&] {
+    return observer_adapter.departures == std::vector<PlayerSlot>{departing_slot} &&
+           !observer.snapshot().chat.empty() &&
+           observer.snapshot().chat.back().text == departure_marker;
+  }));
+
+  // A late event from the retired occupant can arrive after the control-lane
+  // departure message. It must not reach the adapter even on the production
+  // reliable event lane.
+  const std::array<uint8_t, 1> stale_payload = {0x73};
+  const auto stale_event = encode_gameplay_envelope(1, 1, 4095, stale_payload);
+  const auto stale_frame = encode_message_frame(FrameKind::GAMEPLAY, departing_slot, stale_event);
+  ASSERT_FALSE(stale_event.empty());
+  ASSERT_TRUE(host.transport().send(observer_connection->network.connection_id, stale_frame,
+                                    TransportLane::GAMEPLAY_RELIABLE));
+  for (size_t update = 0; update < 20; ++update)
+    pump();
+  EXPECT_TRUE(observer_adapter.received.empty());
+
+  // The replacement profile is announced on CONTROL_RELIABLE, but its
+  // gameplay activation barrier has not arrived yet. The profile is retained
+  // without exposing it to the game adapter.
+  auto replacement_profile = client.local_profile();
+  replacement_profile.player_id = PlayerId::generate();
+  replacement_profile.display_name = "Replacement";
+  const auto profile_payload =
+      encode_control_message({.kind = ControlKind::PROFILE,
+                              .profile = replacement_profile,
+                              .profile_generation = replacement_generation},
+                             16);
+  ASSERT_FALSE(profile_payload.empty());
+  const auto profile_frame =
+      encode_message_frame(FrameKind::CONTROL, host_slot, profile_payload);
+  ASSERT_TRUE(host.transport().send(observer_connection->network.connection_id, profile_frame,
+                                    TransportLane::CONTROL_RELIABLE));
+
+  const auto replacement_marker_payload =
+      encode_control_message({.kind = ControlKind::CHAT,
+                              .chat_text = std::string(replacement_marker)}, 16);
+  ASSERT_FALSE(replacement_marker_payload.empty());
+  const auto replacement_marker_frame =
+      encode_message_frame(FrameKind::CONTROL, host_slot, replacement_marker_payload);
+  ASSERT_TRUE(host.transport().send(observer_connection->network.connection_id,
+                                    replacement_marker_frame, TransportLane::CONTROL_RELIABLE));
+  ASSERT_TRUE(pump_until(pump, [&] {
+    return !observer.snapshot().chat.empty() &&
+           observer.snapshot().chat.back().text == replacement_marker;
+  }));
+  EXPECT_FALSE(std::ranges::any_of(observer_adapter.profile_changes, [&](const auto& profile) {
+    return profile.player_id == replacement_profile.player_id;
+  }));
+
+  // Even though the replacement profile is announced, gameplay for its new
+  // generation is fenced until the ordered activation barrier is applied.
+  const std::array<uint8_t, 1> premature_payload = {0x75};
+  const auto premature_event =
+      encode_gameplay_envelope(1, replacement_generation, 1, premature_payload);
+  const auto premature_frame =
+      encode_message_frame(FrameKind::GAMEPLAY, departing_slot, premature_event);
+  ASSERT_FALSE(premature_event.empty());
+  ASSERT_TRUE(host.transport().send(observer_connection->network.connection_id, premature_frame,
+                                    TransportLane::GAMEPLAY_RELIABLE));
+  for (size_t update = 0; update < 20; ++update)
+    pump();
+  EXPECT_TRUE(observer_adapter.received.empty());
+
+  // The older gameplay-lane departure barrier may arrive after the new
+  // profile announcement. It is idempotent with the control-lane departure
+  // and must not erase the already-announced replacement profile.
+  const auto departure_barrier = encode_player_lifecycle_envelope(
+      {.player_slot = departing_slot,
+       .generation = departure_generation,
+       .active = false,
+       .reason = PlayerDepartureReason::LEFT});
+  ASSERT_FALSE(departure_barrier.empty());
+  const auto departure_barrier_frame =
+      encode_message_frame(FrameKind::LIFECYCLE, host_slot, departure_barrier);
+  ASSERT_TRUE(host.transport().send(observer_connection->network.connection_id,
+                                    departure_barrier_frame, TransportLane::GAMEPLAY_RELIABLE));
+  for (size_t update = 0; update < 20; ++update)
+    pump();
+  EXPECT_EQ(observer_adapter.departures, (std::vector<PlayerSlot>{departing_slot}));
+  EXPECT_FALSE(std::ranges::any_of(observer_adapter.profile_changes, [&](const auto& profile) {
+    return profile.player_id == replacement_profile.player_id;
+  }));
+
+  // A reserved-slot snapshot can be delivered after the same-generation
+  // replacement profile because this barrier and PROFILE use different
+  // reliable lanes. It must not erase the profile that is waiting for ACTIVE.
+  const auto reservation_snapshot = encode_player_lifecycle_envelope(
+      {.player_slot = departing_slot,
+       .generation = replacement_generation,
+       .active = false,
+       .reason = PlayerDepartureReason::LEFT});
+  ASSERT_FALSE(reservation_snapshot.empty());
+  const auto reservation_snapshot_frame =
+      encode_message_frame(FrameKind::LIFECYCLE, host_slot, reservation_snapshot);
+  ASSERT_TRUE(host.transport().send(observer_connection->network.connection_id,
+                                    reservation_snapshot_frame,
+                                    TransportLane::GAMEPLAY_RELIABLE));
+  for (size_t update = 0; update < 20; ++update)
+    pump();
+  EXPECT_FALSE(std::ranges::any_of(observer_adapter.profile_changes, [&](const auto& profile) {
+    return profile.player_id == replacement_profile.player_id;
+  }));
+
+  const auto activation = encode_player_lifecycle_envelope(
+      {.player_slot = departing_slot,
+       .generation = replacement_generation,
+       .active = true,
+       .reason = PlayerDepartureReason::LEFT});
+  ASSERT_FALSE(activation.empty());
+  const auto activation_frame =
+      encode_message_frame(FrameKind::LIFECYCLE, host_slot, activation);
+  ASSERT_TRUE(host.transport().send(observer_connection->network.connection_id,
+                                    activation_frame, TransportLane::GAMEPLAY_RELIABLE));
+  ASSERT_TRUE(pump_until(pump, [&] {
+    return std::ranges::any_of(observer_adapter.profile_changes, [&](const auto& profile) {
+      return profile.player_id == replacement_profile.player_id;
+    });
+  }));
+  EXPECT_EQ(observer_adapter.departures, (std::vector<PlayerSlot>{departing_slot}));
+
+  const std::array<uint8_t, 1> replacement_payload = {0x74};
+  const auto replacement_event =
+      encode_gameplay_envelope(1, replacement_generation, 1, replacement_payload);
+  const auto replacement_frame =
+      encode_message_frame(FrameKind::GAMEPLAY, departing_slot, replacement_event);
+  ASSERT_FALSE(replacement_event.empty());
+  ASSERT_TRUE(host.transport().send(observer_connection->network.connection_id, replacement_frame,
+                                    TransportLane::GAMEPLAY_RELIABLE));
+  ASSERT_TRUE(pump_until(pump, [&] { return observer_adapter.received.size() == 1; }));
+  EXPECT_EQ(observer_adapter.received.front().origin, departing_slot);
+  EXPECT_EQ(observer_adapter.received.front().sequence, 1u);
+  EXPECT_EQ(observer_adapter.received.front().payload,
+            std::vector<uint8_t>(replacement_payload.begin(), replacement_payload.end()));
+}
+
 TEST(GnsTransportIntegration, AdapterCapacityFailureClosesTheSendingConnection) {
   RecordingAdapter host_adapter;
   RecordingAdapter client_adapter;
@@ -1656,6 +1989,11 @@ TEST(GnsTransportIntegration, AdapterCapacityFailureClosesTheSendingConnection) 
     client.pump(now);
   };
   ASSERT_TRUE(pump_until(pump, [&] { return host.snapshot().players.size() == 2; }));
+  ASSERT_TRUE(pump_until(pump, [&] {
+    return std::ranges::any_of(client_adapter.profile_changes, [&](const auto& current) {
+      return current.player_slot == client.snapshot().state.local_player_slot;
+    });
+  }));
   ASSERT_TRUE(client.send_gameplay(0, Audience::everyone(), std::array<uint8_t, 1>{7}));
   ASSERT_TRUE(pump_until(pump, [&] { return host.snapshot().connections.empty(); }));
   EXPECT_TRUE(host_adapter.received.empty());
@@ -1766,7 +2104,7 @@ TEST(GnsTransportIntegration, ZeroSequenceGameplayClosesTheSenderBeforeAdapterDi
                host.snapshot().players.size() == 2;
       }));
   const std::array<uint8_t, 1> payload = {0x42};
-  auto envelope = encode_gameplay_envelope(0, 1, payload);
+  auto envelope = encode_gameplay_envelope(0, 1, 1, payload);
   std::fill(envelope.begin() + 1, envelope.begin() + 5, 0);
   const auto frame = encode_message_frame(FrameKind::GAMEPLAY,
                                           client.snapshot().state.local_player_slot, envelope);
@@ -1827,7 +2165,7 @@ TEST(GnsTransportIntegration, SpoofedClientOriginClosesOnlyThatPlayer) {
         client.pump(now);
       },
       [&] { return host.snapshot().players.size() == 2; }));
-  const auto gameplay = encode_gameplay_envelope(0, 1, std::array<uint8_t, 1>{0x44});
+  const auto gameplay = encode_gameplay_envelope(0, 1, 1, std::array<uint8_t, 1>{0x44});
   const auto spoofed = encode_message_frame(FrameKind::GAMEPLAY, 0, gameplay);
   ASSERT_TRUE(client.transport().send(client.transport().host_connection_id(), spoofed,
                                       Delivery::UNRELIABLE_REALTIME));
@@ -2165,6 +2503,10 @@ TEST(GnsTransportIntegration, PlayerIdentitySurvivesSlotReuseAndNewSessions) {
   ASSERT_TRUE(client.connect(joining));
   ASSERT_TRUE(pump_until(pump, [&] { return client.snapshot().players.size() == 3; }));
   EXPECT_NE(client.snapshot().state.local_player_slot, first_slot);
+  ASSERT_TRUE(pump_until(pump, [&] {
+    const auto& players = other.snapshot().players;
+    return std::ranges::find(players, id, &PlayerProfile::player_id) != players.end();
+  }));
   const auto players = other.snapshot().players;
   const auto found = std::ranges::find(players, id, &PlayerProfile::player_id);
   ASSERT_NE(found, players.end());
@@ -2210,7 +2552,8 @@ TEST(GnsTransportIntegration, DuplicateUuidsAndIdentityChangesCloseOnlyTheOffend
   auto forged = client.local_profile();
   forged.player_id = PlayerId::generate();
   const auto payload =
-      encode_control_message({.kind = ControlKind::PROFILE, .profile = forged}, 16);
+      encode_control_message({.kind = ControlKind::PROFILE, .profile = forged,
+                              .profile_generation = 1}, 16);
   const auto frame = encode_message_frame(FrameKind::CONTROL, forged.player_slot, payload);
   ASSERT_TRUE(client.transport().send(client.transport().host_connection_id(), frame,
                                       TransportLane::CONTROL_RELIABLE));
@@ -2273,13 +2616,14 @@ TEST(GnsTransportIntegration, UnadmittedTrafficCannotDisruptAnActiveSession) {
   host.enter_game();
   client.enter_game();
   const auto gameplay = encode_message_frame(
-      FrameKind::GAMEPLAY, 2, encode_gameplay_envelope(0, 1, std::array<uint8_t, 1>{0xff}));
+      FrameKind::GAMEPLAY, 2, encode_gameplay_envelope(0, 1, 1, std::array<uint8_t, 1>{0xff}));
   const std::vector<std::vector<uint8_t>> unexpected_messages = {
       {0xff},
       {'J', 'M', 'P', 'G', 1, 0xff, 0xff},
       gameplay,
       encode_server_gate(
-          {.accepted = true, .player_slot = 1, .host_player_slot = 0, .player_capacity = 3})};
+          {.accepted = true, .player_slot = 1, .host_player_slot = 0, .player_capacity = 3,
+           .lifecycle_generation = 1})};
   for (size_t index = 0; index < unexpected_messages.size(); ++index) {
     SCOPED_TRACE(index);
     SessionPlatform stranger;

@@ -101,11 +101,15 @@ class ReplicationMailbox {
   }
 
   bool restore_outbound_events(const std::vector<core::GameEvent>& events) {
-    return outbound_events_.push_front(events);
+    return outbound_events_.restore_front_reserved(events);
+  }
+
+  bool commit_outbound_events(const size_t count) {
+    return outbound_events_.commit_reserved(count);
   }
 
   std::vector<core::GameEvent> take_outbound_events(const size_t max_count) {
-    return outbound_events_.take(max_count);
+    return outbound_events_.take_reserved(max_count);
   }
 
   bool push_inbound_events(const std::vector<core::GameEvent>& events) {
