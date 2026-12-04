@@ -482,6 +482,9 @@ TEST(Jak2GoalSource, HitRequestProducersPreserveLocalFallbackWhenRetentionFails)
   ASSERT_NE(actor_handler_start, std::string::npos);
   const auto actor_request = actor_source.substr(actor_request_start,
                                                   actor_handler_start - actor_request_start);
+  const auto actor_request_fallback = actor_request.rfind("#f))");
+  ASSERT_NE(actor_request_fallback, std::string::npos);
+  EXPECT_GT(actor_request_fallback, actor_request.find("(return #t)"));
   const auto check_actor_branch = [&](const std::string& event_type) {
     const auto send_check = actor_request.find(
         "(when (mp-actor-send-attack-event! e-proc attacker info arg3 " + event_type +
@@ -507,14 +510,11 @@ TEST(Jak2GoalSource, HitRequestProducersPreserveLocalFallbackWhenRetentionFails)
   ASSERT_NE(actor_handler_end, std::string::npos);
   const auto actor_handler = actor_source.substr(actor_handler_start,
                                                   actor_handler_end - actor_handler_start);
-  const auto retained_check = actor_handler.find("(if (mp-actor-send-local-hit-request!");
-  ASSERT_NE(retained_check, std::string::npos);
-  const auto retained_action = actor_handler.find("(return 'block)", retained_check);
-  ASSERT_NE(retained_action, std::string::npos);
-  const auto fallback_action = actor_handler.find("(return 'allow)", retained_action);
-  ASSERT_NE(fallback_action, std::string::npos);
-  EXPECT_LT(retained_check, retained_action);
-  EXPECT_LT(retained_action, fallback_action);
+  const std::string expected_actor_fallback =
+      "(if (mp-actor-send-local-hit-request! e-proc attacker arg3)\\n"
+      "          (return 'block)\\n"
+      "          (return 'allow))";
+  EXPECT_NE(actor_handler.find(expected_actor_fallback), std::string::npos);
 
   const auto squid_source = file_util::read_text_file(
       fs::path(MP_SOURCE_ROOT) / "goal_src/jak2/multiplayer/system/boss/mp-palace-squid-sync.gc");
@@ -534,7 +534,9 @@ TEST(Jak2GoalSource, HitRequestProducersPreserveLocalFallbackWhenRetentionFails)
   ASSERT_NE(accepted_return, std::string::npos);
   EXPECT_LT(queued_check, remembered_request);
   EXPECT_LT(remembered_request, accepted_return);
-  EXPECT_GT(squid_request.rfind("#f)"), accepted_return);
+  const auto squid_request_fallback = squid_request.rfind("#f)");
+  ASSERT_NE(squid_request_fallback, std::string::npos);
+  EXPECT_GT(squid_request_fallback, accepted_return);
 
   const auto squid_hijack_start = squid_request_end;
   const auto squid_hijack_end = squid_source.find("(defun mp-palace-squid-note-grenade-spawn!",
