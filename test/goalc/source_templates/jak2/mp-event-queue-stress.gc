@@ -15,11 +15,15 @@
   `(none))
 
 ;; Isolate queue gating from the wider game session; the queue implementation itself is production code.
+;; Test-only event IDs 1 and 2 model the two retained hit classes:
+;; enemy actor hits and traffic/pedestrian hits.
 (defun mp-event-known? ((event-id uint))
-  (= event-id (the uint 1)))
+  (or (= event-id (the uint 1))
+      (= event-id (the uint 2))))
 
 (defun mp-event-payload-size ((event-id uint))
-  (if (= event-id (the uint 1))
+  (if (or (= event-id (the uint 1))
+          (= event-id (the uint 2)))
       (the-as uint8 4)
       (the-as uint8 #xff)))
 
@@ -28,9 +32,13 @@
 
 (ml "goal_src/jak2/multiplayer/event/mp-event-queue.gc")
 
+(defun mp-queue-stress-event-type ((marker uint))
+  ;; Alternate test-only enemy-hit and pedestrian-hit event IDs.
+  (the-as uint8 (if (zero? (logand marker (the uint 1))) 1 2)))
+
 (defun mp-queue-stress-set-event! ((event mp-event) (marker uint))
   (mem-set32! (the-as pointer event) MP_EVENT_QUEUE_WORDS 0)
-  (set! (-> event etype) (the-as uint8 1))
+  (set! (-> event etype) (mp-queue-stress-event-type marker))
   (set! (-> event payload-size) (the-as uint8 4))
   ;; mp-event data starts at byte offset 16, i.e. uint32 word index 4.
   (set! (-> (the-as (pointer uint32) event) 4) marker)
@@ -42,6 +50,16 @@
     (while (< index count)
       (mp-queue-stress-set-event! event (+ start index))
       (when (not (mp-event-enqueue! event))
+        (return #f))
+      (+! index 1))
+    #t))
+
+(defun mp-queue-stress-retain-range! ((start uint) (count uint))
+  (let ((event (new 'stack-no-clear 'mp-event))
+        (index 0))
+    (while (< index count)
+      (mp-queue-stress-set-event! event (+ start index))
+      (when (not (mp-event-enqueue-or-retain! event))
         (return #f))
       (+! index 1))
     #t))
@@ -59,7 +77,8 @@
           (return #f))
         (dotimes (index batch)
           (let ((event (-> *mp-event-buffer* out-events index)))
-            (when (!= (-> (the-as (pointer uint32) event) 4) expected)
+            (when (or (!= (-> (the-as (pointer uint32) event) 4) expected)
+                      (!= (-> event etype) (mp-queue-stress-event-type expected)))
               (set! success? #f))
             (+! expected 1)
             (+! drained 1)))))
@@ -106,19 +125,28 @@
     (when (!= *mp-event-queue-count* 4096)
       (set! success? #f))
 
-    ;; A retained critical event must remain ordered ahead of newer producers.
-    (let ((retained (new 'stack-no-clear 'mp-event)) (ordered (new 'stack-no-clear 'mp-event)))
-      (mp-queue-stress-set-event! retained (the uint 4096))
-      (when (not (mp-event-enqueue-or-retain! retained)) (set! success? #f))
-      ;; A flush against a still-full primary queue must leave the retry intact.
-      (when (not (mp-event-retry-flush!)) (set! success? #f))
-      (when (!= *mp-event-retry-queue-count* 1) (set! success? #f))
-      (mp-queue-stress-set-event! ordered (the uint 4097))
-      (when (not (mp-event-enqueue! ordered)) (set! success? #f)))
-    (when (or (!= *mp-event-queue-count* 4096) (!= *mp-event-retry-queue-count* 2))
+    ;; The main queue is at its 4,096-event hard cap. Retain a second
+    ;; 4,096-event backlog through the same critical API used by actor hits.
+    ;; Alternating event IDs model enemy actor and traffic/pedestrian hits.
+    (when (not (mp-queue-stress-retain-range! (the uint 4096) (the uint 4096)))
+      (set! success? #f))
+    (when (or (!= *mp-event-queue-count* 4096)
+              (!= *mp-event-retry-queue-count* 4096))
       (set! success? #f))
 
-    (when (not (mp-queue-stress-drain-range! (the uint 0) (the uint 4098)))
+    ;; One event beyond both bounded queues must be rejected without
+    ;; overwriting either FIFO or changing either queue's count.
+    (let ((overflow (new 'stack-no-clear 'mp-event)))
+      (mp-queue-stress-set-event! overflow (the uint 8192))
+      (when (mp-event-enqueue-or-retain! overflow)
+        (set! success? #f)))
+    (when (or (!= *mp-event-queue-count* 4096)
+              (!= *mp-event-retry-queue-count* 4096))
+      (set! success? #f))
+
+    ;; Draining the main queue must progressively flush all retained hits
+    ;; after the older events, preserving exact FIFO order across both types.
+    (when (not (mp-queue-stress-drain-range! (the uint 0) (the uint 8192)))
       (set! success? #f))
     (when (or (!= *mp-event-queue-count* 0) (!= *mp-event-retry-queue-count* 0)
               (!= *mp-event-queue-capacity* 4096))

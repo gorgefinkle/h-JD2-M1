@@ -12,7 +12,7 @@
 (define-perm *mp-event-queue-count* int 0)
 (define-perm *mp-event-queue-global-buffer?* int 0)
 
-(defconstant MP_EVENT_RETRY_QUEUE_CAPACITY 256)
+(defconstant MP_EVENT_RETRY_QUEUE_CAPACITY 4096)
 (define-perm *mp-event-retry-queue* (inline-array mp-event) (new 'static 'inline-array mp-event MP_EVENT_RETRY_QUEUE_CAPACITY))
 (define-perm *mp-event-retry-queue-write-ptr* int 0)
 (define-perm *mp-event-retry-queue-read-ptr* int 0)

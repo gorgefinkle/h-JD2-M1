@@ -416,7 +416,7 @@
       ;; A failed enqueue is retained for retry; a successful newer cue
       ;; supersedes any older pending cue.
       (if (mp-event-enqueue-aid! event-type aid)
-        (enemy-note-cue! proc aid 0)
+        (enemy-note-cue! proc aid (the uint 0))
         (enemy-note-cue! proc aid event-type))))
   (none))
 
