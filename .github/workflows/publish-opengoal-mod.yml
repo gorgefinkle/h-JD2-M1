@@ -1,0 +1,25 @@
+name: Publish OpenGOAL Mod Package
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - ".github/workflows/publish-opengoal-mod.yml"
+
+permissions:
+  contents: write
+
+jobs:
+  publish:
+    name: Build and publish Windows mod package
+    uses: ./.github/workflows/mod-release-pipeline.yml
+    with:
+      metadataSupportedGames: "jak2"
+      semverBump: "patch"
+      buildBinaries: true
+      skipWindows: false
+      skipLinux: true
+      skipMacOS: true
+    secrets:
+      token: ${{ secrets.GITHUB_TOKEN }}
