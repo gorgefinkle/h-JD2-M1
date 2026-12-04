@@ -7,7 +7,10 @@
   (none))
 
 (defun mp-event-enqueue-aid! ((event-type uint) (aid uint))
-  (let ((event (new 'stack-no-clear 'mp-aid-event))) (mp-event-enqueue! (mp-event-build-aid! event event-type aid))))
+  ;; AID events carry one-shot world/mission changes. Retain them behind the
+  ;; primary queue so a temporary outbound stall cannot silently discard them.
+  (let ((event (new 'stack-no-clear 'mp-aid-event)))
+    (mp-event-enqueue-or-retain! (mp-event-build-aid! event event-type aid))))
 
 (defun collectable-enqueue-pickup! ((event-type uint) (source-id uint) (count float) (total float))
   (let ((event (new 'stack-no-clear 'collectable-pickup-event)))
