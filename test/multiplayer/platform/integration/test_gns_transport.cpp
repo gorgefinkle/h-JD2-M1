@@ -1694,6 +1694,21 @@ TEST(GnsTransportIntegration, DepartureControlRejectsQueuedRealTimeFromRetiredGe
       host_connections, [&](const auto& value) { return value.player_slot == observer_slot; });
   ASSERT_NE(observer_connection, host_connections.end());
 
+  // The host emits the gameplay-lane retirement barrier before the
+  // control-lane departure notification. Deliver it first here.
+  const auto departure_barrier = encode_player_lifecycle_envelope(
+      {.player_slot = departing_slot, .generation = 2, .active = false,
+       .reason = PlayerDepartureReason::LEFT});
+  ASSERT_FALSE(departure_barrier.empty());
+  const auto departure_barrier_frame =
+      encode_message_frame(FrameKind::LIFECYCLE, 0, departure_barrier);
+  ASSERT_TRUE(host.transport().send(observer_connection->network.connection_id,
+                                    departure_barrier_frame, TransportLane::GAMEPLAY_RELIABLE));
+  ASSERT_TRUE(pump_until(pump, [&] { return observer_adapter.departures.size() == 1; }));
+  EXPECT_EQ(observer_adapter.departures.front(), departing_slot);
+
+  // The corresponding control-lane notification may arrive later, but it must
+  // not report a second departure or roll the slot state backward.
   const auto departure = encode_control_message(
       {.kind = ControlKind::DEPARTURE, .lifecycle_generation = 2,
        .player_slot = departing_slot,
@@ -1703,11 +1718,22 @@ TEST(GnsTransportIntegration, DepartureControlRejectsQueuedRealTimeFromRetiredGe
       encode_message_frame(FrameKind::CONTROL, 0, departure);
   ASSERT_TRUE(host.transport().send(observer_connection->network.connection_id, departure_frame,
                                     TransportLane::CONTROL_RELIABLE));
-  ASSERT_TRUE(pump_until(pump, [&] { return observer_adapter.departures.size() == 1; }));
-  EXPECT_EQ(observer_adapter.departures.front(), departing_slot);
+  constexpr std::string_view departure_marker = "departure-control-processed";
+  const auto marker_payload =
+      encode_control_message({.kind = ControlKind::CHAT,
+                              .chat_text = std::string(departure_marker)}, 16);
+  ASSERT_FALSE(marker_payload.empty());
+  const auto marker_frame = encode_message_frame(FrameKind::CONTROL, 0, marker_payload);
+  ASSERT_TRUE(host.transport().send(observer_connection->network.connection_id, marker_frame,
+                                    TransportLane::CONTROL_RELIABLE));
+  ASSERT_TRUE(pump_until(pump, [&] {
+    return observer_adapter.departures.size() == 1 && !observer.snapshot().chat.empty() &&
+           observer.snapshot().chat.back().text == departure_marker;
+  }));
+  EXPECT_EQ(observer_adapter.departures.size(), 1u);
 
-  // Simulate an older ACTIVE lifecycle barrier arriving after the control-lane
-  // departure. It must not reactivate the retired occupant.
+  // An older ACTIVE lifecycle barrier arriving after retirement must not
+  // reactivate the departed occupant.
   const auto stale_lifecycle = encode_player_lifecycle_envelope(
       {.player_slot = departing_slot, .generation = 1, .active = true});
   ASSERT_FALSE(stale_lifecycle.empty());
