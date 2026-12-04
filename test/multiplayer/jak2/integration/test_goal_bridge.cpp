@@ -580,6 +580,18 @@ TEST(Jak2GoalSource, HitRequestProducersPreserveLocalFallbackWhenRetentionFails)
   EXPECT_NE(squid_hijack.find(squid_forward_with_local_fallback), std::string::npos);
 }
 
+TEST(Jak2GoalSource, HoverBattleOwnershipEventsUseRetainedQueue) {
+  const auto source = file_util::read_text_file(
+      fs::path(MP_SOURCE_ROOT) / "goal_src/jak2/multiplayer/system/battle/hover-battle-sync.gc");
+  const auto start = source.find("(defun send-hover-battle-owner!");
+  ASSERT_NE(start, std::string::npos);
+  const auto end = source.find("\n(defun ", start + 1);
+  ASSERT_NE(end, std::string::npos);
+  const auto producer = source.substr(start, end - start);
+  EXPECT_NE(producer.find("(mp-event-enqueue-or-retain! event)"), std::string::npos);
+  EXPECT_EQ(producer.find("(mp-event-enqueue! event)"), std::string::npos);
+}
+
 TEST(Jak2GoalBridge, GungameStateHandlersPreserveEventReplies) {
   ASSERT_TRUE(file_util::setup_project_path(fs::path(MP_SOURCE_ROOT), true));
   goos::Interpreter interpreter;
