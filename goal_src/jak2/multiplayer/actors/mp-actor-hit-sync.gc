@@ -411,29 +411,29 @@
         (let ((net-id (-> e-proc net-id)))
           (when (nonzero? net-id)
             (let ((rec (get-traffic-record net-id)))
-              (when rec
-                (if info (set! (-> rec last-local-attack-id) (-> info id)))
-                (set! (-> rec last-local-attack-time) (current-time))
-                (mp-actor-send-attack-event! e-proc
-                                             attacker
-                                             info
-                                             arg3
-                                             MP_EVENT_ATTACK_PED
-                                             net-id
-                                             (-> e-proc hit-points)))
               (when (not rec)
-                (log 'debug "[MP-ActorHit] Ped broadcast blocked: missing traffic record nid=~D~%" net-id)))))
+                (log 'debug "[MP-ActorHit] Ped broadcast blocked: missing traffic record nid=~D~%" net-id))
+              (when (and rec
+                         (mp-actor-send-attack-event! e-proc
+                                                      attacker
+                                                      info
+                                                      arg3
+                                                      MP_EVENT_ATTACK_PED
+                                                      net-id
+                                                      (-> e-proc hit-points)))
+                (if info (set! (-> rec last-local-attack-id) (-> info id)))
+                (set! (-> rec last-local-attack-time) (current-time))))))
         (let ((net-id (-> e-proc net-id)))
           (when (and (nonzero? net-id) (not (type? e-proc bot)))
             (let ((rec (mp-get-enemy-auth net-id)))
-              (when rec
+              (when (and rec
+                         (mp-actor-send-attack-event! e-proc
+                                                      attacker
+                                                      info
+                                                      arg3
+                                                      MP_EVENT_ATTACK_ENEMY
+                                                      net-id
+                                                      (-> e-proc hit-points)))
                 (if info (set! (-> rec last-local-attack-id) (-> info id)))
-                (set! (-> rec last-local-attack-time) (current-time))
-                (mp-actor-send-attack-event! e-proc
-                                             attacker
-                                             info
-                                             arg3
-                                             MP_EVENT_ATTACK_ENEMY
-                                             net-id
-                                             (-> e-proc hit-points)))))))))
+                (set! (-> rec last-local-attack-time) (current-time)))))))))
   #f)

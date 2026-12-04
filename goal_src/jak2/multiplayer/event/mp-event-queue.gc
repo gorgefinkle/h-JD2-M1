@@ -103,7 +103,7 @@
         (log 'debug "[MP-EventQueue] Failed to enqueue event id=~D.~%" (-> event etype))
         #f))))
 
-(defun mp-event-enqueue! ((event mp-event))
+(defun mp-event-enqueue-main! ((event mp-event))
   (cond
     ((not (nonnull? event)) (log 'debug "[MP-EventQueue] Rejected null event.~%") #f)
     ((not (mp-event-known? (-> event etype)))
@@ -133,15 +133,24 @@
     (+! *mp-event-retry-queue-count* 1)
     #t))
 
+(defun mp-event-enqueue! ((event mp-event))
+  (cond
+    ((not (nonnull? event)) #f)
+    ((not (mp-event-known? (-> event etype))) #f)
+    ((!= (-> event payload-size) (mp-event-payload-size (-> event etype))) #f)
+    ((not (mp-session-in-game?)) #f)
+    ;; Preserve global event order while an older critical event is deferred.
+    ((> *mp-event-retry-queue-count* 0) (mp-event-retry-queue-append! event))
+    (else (mp-event-enqueue-main! event))))
+
 (defun mp-event-enqueue-retryable! ((event mp-event))
   (cond
     ((not (nonnull? event)) #f)
     ((not (mp-session-in-game?)) #f)
     ((not (mp-event-known? (-> event etype))) #f)
     ((!= (-> event payload-size) (mp-event-payload-size (-> event etype))) #f)
-    ;; Once one critical event is deferred, later critical events join the same FIFO.
     ((> *mp-event-retry-queue-count* 0) (mp-event-retry-queue-append! event))
-    ((mp-event-enqueue! event) #t)
+    ((mp-event-enqueue-main! event) #t)
     (else (mp-event-retry-queue-append! event))))
 
 (defun mp-event-retry-pending! ()
@@ -154,7 +163,7 @@
         (when (not (mp-event-copy! event source))
           (return sent))
         ;; Only remove the head after the production queue confirms acceptance.
-        (when (not (mp-event-enqueue! event))
+        (when (not (mp-event-enqueue-main! event))
           (return sent)))
       (set! *mp-event-retry-queue-read-ptr*
             (logand (+ *mp-event-retry-queue-read-ptr* 1) (- MP_EVENT_RETRY_QUEUE_CAPACITY 1)))

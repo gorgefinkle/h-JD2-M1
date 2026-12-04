@@ -122,10 +122,10 @@
     (when (not (mp-queue-stress-drain-range! (the uint 0) (the uint 4096)))
       (set! success? #f))
 
-    ;; A newer event must not bypass the three older deferred events.
+    ;; A newer ordinary event must not bypass the deferred critical events.
     (let ((deferred (new 'stack-no-clear 'mp-event)))
       (mp-queue-stress-set-event! deferred (the uint 4099))
-      (when (not (mp-event-enqueue-retryable! deferred))
+      (when (not (mp-event-enqueue! deferred))
         (set! success? #f)))
     (when (or (!= *mp-event-retry-queue-count* 4)
               (!= *mp-event-queue-count* 0))
