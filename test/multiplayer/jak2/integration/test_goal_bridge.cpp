@@ -470,6 +470,35 @@ TEST(Jak2GoalBridge, NativeEventDefinitionsMatchEveryGoalIdAndPayloadSize) {
   }
 }
 
+TEST(Jak2GoalSource, EnemyCueEventDispatchResolvesEnemyAndPassesRecorderSignature) {
+  const auto event_types = file_util::read_text_file(
+      fs::path(MP_SOURCE_ROOT) / "goal_src/jak2/multiplayer/event/mp-event-types.gc");
+  const auto handlers = file_util::read_text_file(
+      fs::path(MP_SOURCE_ROOT) / "goal_src/jak2/multiplayer/event/mp-event-handlers.gc");
+  const auto enemy_sync = file_util::read_text_file(
+      fs::path(MP_SOURCE_ROOT) / "goal_src/jak2/multiplayer/system/enemy/mp-enemy-sync.gc");
+
+  const auto handler_start = handlers.find("(defun mp-event-handler-enemy-cue ((evt mp-aid-event))");
+  ASSERT_NE(handler_start, std::string::npos);
+  const auto handler_end = handlers.find("\n(defun ", handler_start + 1);
+  ASSERT_NE(handler_end, std::string::npos);
+  const auto handler = handlers.substr(handler_start, handler_end - handler_start);
+
+  EXPECT_NE(handler.find("(find-enemy-by-aid aid)"), std::string::npos);
+  EXPECT_NE(handler.find("(enemy-note-cue! proc aid (-> evt etype))"), std::string::npos);
+  EXPECT_NE(enemy_sync.find("(defun enemy-note-cue! ((proc enemy) (aid uint) (event-type uint))"),
+            std::string::npos);
+
+  const std::string expected_route =
+      "(mp-event-handler-enemy-cue (the-as mp-aid-event evt))";
+  std::size_t route_count = 0;
+  for (std::size_t pos = event_types.find(expected_route); pos != std::string::npos;
+       pos = event_types.find(expected_route, pos + expected_route.size())) {
+    ++route_count;
+  }
+  EXPECT_EQ(route_count, 2u);
+}
+
 // Guard the producer contract separately from the queue stress test: an event
 // that cannot be retained must not cause the local gameplay action to be swallowed.
 TEST(Jak2GoalSource, HitRequestProducersPreserveLocalFallbackWhenRetentionFails) {
