@@ -69,6 +69,7 @@ jobs:
           (make "out/jak2/obj/mp-session.o")
           (make "out/jak2/obj/mp-enemy-sync.o")
           (make "out/jak2/obj/mp-event-hooks.o")
+          (make "out/jak2/obj/hover-formation-h.o")
           (make "out/jak2/obj/bombbot-sync.o")
           (make "out/jak2/obj/burning-bush-sync.o")
           (make "out/jak2/obj/castle-sync.o")
