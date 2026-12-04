@@ -47,6 +47,15 @@
           (log 'debug "[MP-Event-Handlers] Could not record enemy death tombstone aid=~D.~%" aid)))))
   (none))
 
+(defun mp-event-handler-enemy-cue ((evt mp-aid-event))
+  (when (nonnull? evt)
+    (let ((aid (the-as uint (-> evt payload aid))))
+      (when (nonzero? aid)
+        (let ((proc (find-enemy-by-aid aid)))
+          (when (nonnull? proc)
+            (enemy-note-cue! proc aid (-> evt etype)))))))
+  (none))
+
 (defun collectable-pickup-authority? ((evt collectable-pickup-event))
   (and (nonnull? evt *game-info* *mp-player-controller*)
        (nonzero? (-> evt payload source-id))
