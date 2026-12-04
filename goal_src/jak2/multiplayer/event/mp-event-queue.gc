@@ -12,6 +12,8 @@
 (define-perm *mp-event-queue-count* int 0)
 (define-perm *mp-event-queue-global-buffer?* int 0)
 
+;; Match the primary queue's hard ceiling so retained critical actions can
+;; survive a full additional batch under prolonged transport backpressure.
 (defconstant MP_EVENT_RETRY_QUEUE_CAPACITY 4096)
 (define-perm *mp-event-retry-queue* (inline-array mp-event) (new 'static 'inline-array mp-event MP_EVENT_RETRY_QUEUE_CAPACITY))
 (define-perm *mp-event-retry-queue-write-ptr* int 0)
