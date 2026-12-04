@@ -134,6 +134,14 @@
               (!= *mp-event-retry-queue-count* 4096))
       (set! success? #f))
 
+    ;; A flush while the primary ring is still at its hard cap must preserve
+    ;; the retry head and leave both queue counts unchanged.
+    (when (not (mp-event-retry-flush!))
+      (set! success? #f))
+    (when (or (!= *mp-event-queue-count* 4096)
+              (!= *mp-event-retry-queue-count* 4096))
+      (set! success? #f))
+
     ;; One event beyond both bounded queues must be rejected without
     ;; overwriting either FIFO or changing either queue's count.
     (let ((overflow (new 'stack-no-clear 'mp-event)))
