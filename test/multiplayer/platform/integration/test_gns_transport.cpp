@@ -1910,6 +1910,26 @@ TEST(GnsTransportIntegration, NewProfileAnnouncementRejectsOldGameplayBeforeLife
     return profile.player_id == replacement_profile.player_id;
   }));
 
+  // A reserved-slot snapshot can be delivered after the same-generation
+  // replacement profile because this barrier and PROFILE use different
+  // reliable lanes. It must not erase the profile that is waiting for ACTIVE.
+  const auto reservation_snapshot = encode_player_lifecycle_envelope(
+      {.player_slot = departing_slot,
+       .generation = replacement_generation,
+       .active = false,
+       .reason = PlayerDepartureReason::LEFT});
+  ASSERT_FALSE(reservation_snapshot.empty());
+  const auto reservation_snapshot_frame =
+      encode_message_frame(FrameKind::LIFECYCLE, host_slot, reservation_snapshot);
+  ASSERT_TRUE(host.transport().send(observer_connection->network.connection_id,
+                                    reservation_snapshot_frame,
+                                    TransportLane::GAMEPLAY_RELIABLE));
+  for (size_t update = 0; update < 20; ++update)
+    pump();
+  EXPECT_FALSE(std::ranges::any_of(observer_adapter.profile_changes, [&](const auto& profile) {
+    return profile.player_id == replacement_profile.player_id;
+  }));
+
   const auto activation = encode_player_lifecycle_envelope(
       {.player_slot = departing_slot,
        .generation = replacement_generation,
