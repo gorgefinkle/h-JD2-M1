@@ -511,8 +511,8 @@ TEST(Jak2GoalSource, HitRequestProducersPreserveLocalFallbackWhenRetentionFails)
   const auto actor_handler = actor_source.substr(actor_handler_start,
                                                   actor_handler_end - actor_handler_start);
   const std::string expected_actor_fallback =
-      "(if (mp-actor-send-local-hit-request! e-proc attacker arg3)\\n"
-      "          (return 'block)\\n"
+      "(if (mp-actor-send-local-hit-request! e-proc attacker arg3)\n"
+      "          (return 'block)\n"
       "          (return 'allow))";
   EXPECT_NE(actor_handler.find(expected_actor_fallback), std::string::npos);
 
