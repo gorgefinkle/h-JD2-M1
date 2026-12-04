@@ -397,9 +397,9 @@
         (return #t))))
   #f)
 
-(defun enemy-note-cue! ((aid uint) (event-type uint))
+(defun enemy-note-cue! ((proc enemy) (aid uint) (event-type uint))
   (when (nonzero? aid)
-    (let ((rec (mp-get-enemy-auth aid)))
+    (let ((rec (mp-enemy-track-authority! proc aid)))
       (when (nonnull? rec)
         (set! (-> rec pending-cue) (the uint8 event-type)))))
   (none))
@@ -413,8 +413,11 @@
                (nonzero? aid)
                (not (mp-battle-enemy-id? aid))
                (not (mp-enemy-authoritative? proc)))
-      (enemy-note-cue! aid event-type)
-      (mp-event-enqueue-aid! event-type aid)))
+      ;; A failed enqueue is retained for retry; a successful newer cue
+      ;; supersedes any older pending cue.
+      (if (mp-event-enqueue-aid! event-type aid)
+        (enemy-note-cue! proc aid 0)
+        (enemy-note-cue! proc aid event-type))))
   (none))
 
 (defun enemy-awaiting-cue? ((proc enemy))
@@ -429,6 +432,12 @@
     (when (enemy-awaiting-cue? proc)
       (send-event proc (if (= (the uint (-> rec pending-cue)) MP_EVENT_ENEMY_CUE_CHASE) 'cue-chase 'cue-wake)))
     (set! (-> rec pending-cue) (the uint8 0)))
+  (none))
+
+(defun enemy-retry-pending-cue! ((aid uint) (rec mp-enemy-auth-record))
+  (when (and (nonzero? aid) (nonnull? rec) (nonzero? (-> rec pending-cue)))
+    (when (mp-event-enqueue-aid! (the uint (-> rec pending-cue)) aid)
+      (set! (-> rec pending-cue) (the uint8 0))))
   (none))
 
 (defun mp-sync-enemies-update-callback ((p process-tree))
@@ -450,9 +459,10 @@
                   (mp-enemy-publish-local-state! enemy rec aid))
                 (let ((slot (mp-enemy-find-remote-slot aid)))
                   (when (and (mp-enemy-remote-slot-valid? slot)
-                             (= (-> slot owner-player-slot) (-> rec owner-player-slot))
-                             (nonnull? (-> enemy root)))
-                    (mp-enemy-apply-state enemy slot))))))))))
+                             (= (-> slot owner-player-slot) (-> rec owner-player-slot)))
+                    (enemy-retry-pending-cue! aid rec)
+                    (when (nonnull? (-> enemy root))
+                      (mp-enemy-apply-state enemy slot))))))))))
   #t)
 
 (defun mp-sync-enemies-update ()
