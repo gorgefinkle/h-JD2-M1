@@ -1412,10 +1412,14 @@ TEST(GnsTransportIntegration, HostSharesPlayerPingsWithEveryClientAndClearsDepar
     client.pump(clock);
     observer.pump(clock);
   };
-  ASSERT_TRUE(pump_until(pump, [&] {
+  const bool all_players_visible = pump_until(pump, [&] {
     return host.snapshot().players.size() == 3 && client.snapshot().players.size() == 3 &&
            observer.snapshot().players.size() == 3;
-  }));
+  });
+  EXPECT_EQ(host.snapshot().players.size(), 3u) << "host roster";
+  EXPECT_EQ(client.snapshot().players.size(), 3u) << "first client roster";
+  EXPECT_EQ(observer.snapshot().players.size(), 3u) << "second client roster";
+  ASSERT_TRUE(all_players_visible);
   clock += 1000;
   pump();
   const auto published = host.snapshot().player_pings;
